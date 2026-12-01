@@ -1,6 +1,6 @@
 # CPLab 400 — Suivi de production & maintenance : sécurisation et base de données
 
-Projet AR4 basé sur [invethic/WirelessIoT-LAB2](https://github.com/invethic/WirelessIoT-LAB2) (suivi de production et de maintenance d'une ligne Festo CP Lab 400 avec des M5Stack Tab5, un broker Mosquitto, Node-RED et un site web de supervision).
+Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/invethic/WirelessIoT-LAB2) (suivi de production et de maintenance d'une ligne Festo CP Lab 400 avec des M5Stack Tab5, un broker Mosquitto, Node-RED et un site web de supervision).
 
 **Notre mission :** améliorer le projet sur deux axes :
 
@@ -8,26 +8,37 @@ Projet AR4 basé sur [invethic/WirelessIoT-LAB2](https://github.com/invethic/Wir
 2. **Base de données** — historiser les messages MQTT dans une base SQLite et les consulter depuis la supervision web via une API protégée.
 
 ```
-                       ┌──────────────────────────── PC (Windows) ──────────────────────────────┐
- Tab5 production ─┐    │  Mosquitto 2.1                                                          │
- (st1..st3, color,├───►│   :1883  MQTT TCP (Tab5 + Node-RED)                                     │
-  hmi)            │    │   :9001  WebSocket  ── login + ACL                                      │
- Tab5 maintenance ┘    │   :9443  WebSocket TLS (wss://) ── login + ACL          ◄──── Navigateur │
- (m1..m4)              │        │                                                 supervision     │
-                       │        ▼                                                 HTTPS :8443     │
-                       │  Node-RED 5 (HTTPS :1880)                                       │        │
-                       │   ├─ Dashboard 2.0  /dashboard                                  │        │
-                       │   ├─ Datalogger ──► SQLite  C:\Festo\Data\Festo.db              │        │
-                       │   ├─ Sync TAB5 ───► C:\Festo\Data\cplab_sync\*.ndjson + ACK     │        │
-                       │   └─ API GET /api/festo/historique  (auth Basic, scrypt) ◄──────┘        │
-                       └─────────────────────────────────────────────────────────────────────────┘
+  Tab5 PRODUCTION ──┐          ┌──────────────── SERVEUR (Windows) ────────────────┐
+  CPLab_ProdStation │  Wi-Fi   │  Mosquitto 2.1                                    │
+                    ├─────────►│   :1883  MQTT TCP (Tab5 + Node-RED local)         │
+  Tab5 MAINTENANCE  │  MQTT    │   :9001  WebSocket       ── login + ACL           │
+  CPLab_Maint ──────┘  :1883   │   :9443  WebSocket TLS   ── login + ACL           │
+                               │        │ MQTT                                     │
+                               │        ▼                                          │
+                               │  Node-RED 5  (HTTPS :1880)                        │
+                               │   ├─ Dashboard 2.0  /dashboard                    │
+                               │   ├─ Datalogger ──► SQLite C:\Festo\Data\Festo.db │
+                               │   ├─ Sync Tab5 ───► cplab_sync\*.ndjson + ACK     │
+                               │   └─ API GET /api/festo/historique (auth, scrypt) │
+                               └──────▲───────────────▲────────────────▲───────────┘
+                                      │ wss:// 9443   │ HTTPS 1880     │ HTTPS 1880
+                                      │ (temps réel)  │ /dashboard     │ /api/festo/historique
+                               ┌──────┴───────────────┴────────────────┴───────────┐
+                               │           PC DE SUPERVISION (navigateur)          │
+                               │  Supervision web (web/) : production, maintenance,│
+                               │  appareils, onglet Historique SQL (admin)         │
+                               │  + accès à la page Node-RED (dashboard / éditeur) │
+                               └───────────────────────────────────────────────────┘
 ```
+
+- **Serveur** : héberge Mosquitto et Node-RED (et la base SQLite). C'est la seule machine à laquelle les Tab5 se connectent (`BROKER_HOST` = IP du serveur).
+- **PC de supervision** : machine séparée, simple navigateur. Il ouvre la supervision web (connectée au broker en `wss://<ip-serveur>:9443`), lit l'historique via l'API Node-RED, et peut ouvrir directement la page Node-RED `https://<ip-serveur>:1880/dashboard`.
 
 ## Contenu du dépôt
 
 | Dossier | Contenu |
 |---|---|
-| [`firmware/`](firmware) | Sketchs Arduino des Tab5 (`CPLab_ProdStation`, `CPLab_ColorStation`, `CPLab_HMI`, `CPLab_Maint` + `Test_Capteur_Vibration`). `CPLab_ProdStation` et `CPLab_Maint` contiennent nos `config.h` (compte MQTT `cplab`). |
+| [`firmware/`](firmware) | Les 2 firmwares des Tab5 : `CPLab_ProdStation` (production) et `CPLab_Maint` (maintenance, + `Test_Capteur_Vibration`), avec nos `config.h` (compte MQTT `cplab`). |
 | [`broker/`](broker) | `mosquitto.conf` sécurisé (3 listeners), `acl`, modèle de certificat `certs/server.ext.example`. `mosquitto.original.conf` = version d'origine pour comparaison. |
 | [`nodered/`](nodered) | `flows.json` (nos flows), `settings.js` (HTTPS + middleware d'auth), `api-auth.js`, `set-api-password.js`, `package.json` (nœuds à installer). `cplab_flows.original.json` = flows d'origine. |
 | [`database/`](database) | `schema.sql` (table `mesures`) et `requetes_utiles.sql`. |
@@ -69,30 +80,32 @@ CREATE TABLE mesures (
 );
 ```
 
-## Installation (reproduire le projet sur un PC Windows)
+## Installation
+
+Deux machines : le **serveur** (étapes 1 à 3) et le **PC de supervision** (étape 4). Les Tab5 sont flashées à l'étape 5.
 
 Versions utilisées : Windows 11, **Mosquitto 2.1.2**, **Node.js 24**, **Node-RED 5.0.7**, OpenSSL (fourni avec Git for Windows), Arduino IDE 2.
 
-Clonez le dépôt dans `D:\CPLab400-Cyber-BDD` (sinon adaptez les chemins dans `broker/mosquitto.conf`).
+Sur le serveur, clonez le dépôt dans `D:\CPLab400-Cyber-BDD` (sinon adaptez les chemins dans `broker/mosquitto.conf`).
 
-### 1. Certificats TLS
+### 1. Certificats TLS (serveur)
 
 ```bash
 # Git Bash, à la racine du dépôt
 cp broker/certs/server.ext.example broker/certs/server.ext
-# éditez server.ext : mettez le nom de votre PC et son IP dans subjectAltName
+# éditez server.ext : mettez le nom du serveur et son IP dans subjectAltName
 bash scripts/generate-certs.sh
 ```
 
 Le script crée `ca.crt`/`ca.key`, `server.crt`/`server.key` dans `broker/certs/` et copie le certificat dans `%USERPROFILE%\.node-red\certs\` (`cert.pem`, `privkey.pem`) pour Node-RED.
-Importez ensuite `broker/certs/ca.crt` dans les **Autorités de certification racines de confiance** (`certmgr.msc`) de chaque PC client, sinon le navigateur refusera le `wss://`.
+Importez ensuite `broker/certs/ca.crt` dans les **Autorités de certification racines de confiance** (`certmgr.msc`) du PC de supervision, sinon le navigateur refusera le `wss://`.
 
-### 2. Mosquitto
+### 2. Mosquitto (serveur)
 
 1. Installez Mosquitto (https://mosquitto.org/download/).
 2. Créez les comptes : `.\scripts\create-mqtt-users.ps1` (PowerShell) → génère `broker/passwd`.
 3. Copiez `broker/mosquitto.conf`, `broker/acl` et `broker/passwd` dans `C:\Program Files\mosquitto\`, vérifiez les chemins `cafile/certfile/keyfile`, puis redémarrez le service **Mosquitto Broker** (ou en test : `mosquitto -c mosquitto.conf -v`).
-4. Ouvrez les ports **1883, 9001, 9443** (et 1880, 8443) dans le pare-feu Windows.
+4. Ouvrez les ports **1883, 9001, 9443** (et 1880, 8443) dans le pare-feu Windows du serveur.
 
 Test rapide :
 
@@ -100,7 +113,7 @@ Test rapide :
 mosquitto_sub -h localhost -p 1883 -t "cplab/#" -v
 ```
 
-### 3. Node-RED
+### 3. Node-RED (serveur)
 
 ```powershell
 npm install -g --unsafe-perm node-red
@@ -112,29 +125,33 @@ mkdir C:\Festo\Data                      # dossier de la base SQLite et des fich
 node-red
 ```
 
-- Éditeur : `https://localhost:1880` — Dashboard : `https://localhost:1880/dashboard`
+- Sur le serveur — éditeur : `https://localhost:1880` — Dashboard : `https://localhost:1880/dashboard`
 - Dans le flow **Datalogger Festo**, cliquez sur l'inject **« Créer table mesures »** une fois (ou `sqlite3 C:\Festo\Data\Festo.db < database/schema.sql`).
 - Le chemin des fichiers de sync est la variable d'environnement `CPLAB_SYNC_DIR` de l'onglet **CPLab Sync** (`C:/Festo/Data/cplab_sync` par défaut).
 - Test de l'API : `curl -k -u admin https://localhost:1880/api/festo/historique?limit=5`
 
-### 4. Supervision web
+### 4. PC de supervision
+
+Copiez le dossier `web/` et `broker/certs/ca.crt` sur le PC de supervision et importez `ca.crt` (voir étape 1).
+
+**Page Node-RED** : `https://<ip-serveur>:1880/dashboard` (dashboard) ou `https://<ip-serveur>:1880` (éditeur).
 
 **Version HTTPS / wss (recommandée)**
 
 ```powershell
 cd web\supervision-https
-node serve-https.js        # → https://localhost:8443
+node serve-https.js        # sur le serveur → https://<ip-serveur>:8443
 ```
 
-Se connecter avec `wss://<ip-du-pc>:9443` et un compte `admin`, `cplab` ou `maintenance`.
+Depuis le PC de supervision, ouvrir `https://<ip-serveur>:8443` (`serve-https.js` utilise le certificat du serveur, il se lance donc sur le serveur ; ouvrez aussi le port 8443) et se connecter avec `wss://<ip-serveur>:9443` et un compte `admin`, `cplab` ou `maintenance`.
 
-**Version avec historique SQL** : ouvrir `web/supervision-historique/index.html` (double-clic), broker `ws://<ip-du-pc>:9001`, compte `admin`, puis onglet **Historique SQL** avec l'adresse `https://<ip-du-pc>:1880/api/festo/historique`. La page ouverte en `file://` a l'origine `null`, seule origine autorisée par le CORS de `api-auth.js`.
+**Version avec historique SQL** : sur le PC de supervision, ouvrir `web/supervision-historique/index.html` (double-clic), broker `ws://<ip-serveur>:9001`, compte `admin`, puis onglet **Historique SQL** avec l'adresse `https://<ip-serveur>:1880/api/festo/historique`. La page ouverte en `file://` a l'origine `null`, seule origine autorisée par le CORS de `api-auth.js`.
 
-### 5. Firmware des Tab5
+### 5. Firmware des Tab5 (production et maintenance)
 
 1. Arduino IDE → carte **M5Tab5** (core m5stack esp32 3.2.x), PSRAM activée. Bibliothèques : M5Unified, M5GFX, PubSubClient, ArduinoJson 7.
-2. Dans chaque `config.h` : `WIFI_SSID`, `WIFI_PASS`, `BROKER_HOST` (IP du PC), `MQTT_USER`/`MQTT_PASS`, numéro de station/machine.
-3. `cplab_common.h` est identique dans chaque dossier : modifiez la copie de `firmware/` puis recopiez-la.
+2. Dans chaque `config.h` : `WIFI_SSID`, `WIFI_PASS`, `BROKER_HOST` (IP du serveur), `MQTT_USER`/`MQTT_PASS`, numéro de station/machine.
+3. `cplab_common.h` est identique dans les deux dossiers : si vous le modifiez, recopiez-le dans l'autre.
 4. `firmware/CPLab_Maint/Test_Capteur_Vibration` : petit sketch pour valider le câblage du capteur de vibration seul.
 
 Sans la ligne physique : onglet **CPLab Simulator** de Node-RED → « Start simulation ».
@@ -162,4 +179,4 @@ Volontairement exclus via `.gitignore` : `broker/passwd`, clés/certificats (`*.
 
 ## Crédits
 
-Projet de base : [invethic/WirelessIoT-LAB2](https://github.com/invethic/WirelessIoT-LAB2). Améliorations cybersécurité et base de données : équipe AR4.
+Projet de base : [invethic/WirelessIoT-LAB2](https://github.com/invethic/WirelessIoT-LAB2). Améliorations cybersécurité et base de données : équipes SNPI5 + AR4.
