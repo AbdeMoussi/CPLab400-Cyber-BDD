@@ -1,0 +1,6 @@
+{
+  "admin": {
+    "salt": "<genere par set-api-password.js>",
+    "hash": "<hash scrypt genere par set-api-password.js>"
+  }
+}

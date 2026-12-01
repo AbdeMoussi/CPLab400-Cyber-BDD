@@ -1,0 +1,20 @@
+# Secrets : ne jamais committer
+broker/passwd
+broker/certs/*.key
+broker/certs/*.crt
+broker/certs/*.srl
+broker/certs/*.csr
+broker/certs/server.ext
+nodered/api-users.json
+nodered/flows_cred.json
+nodered/.config.*.json
+nodered/certs/
+*.pem
+
+# Donnees d'execution
+*.db
+*.db-journal
+mosquitto.db
+cplab_sync/
+*.ndjson
+node_modules/

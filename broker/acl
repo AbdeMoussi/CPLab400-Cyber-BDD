@@ -1,0 +1,11 @@
+user admin
+topic readwrite cplab/#
+
+user cplab
+topic read cplab/#
+topic write cplab/#
+
+user maintenance
+topic read cplab/#
+topic write cplab/maint/+/ack
+topic write cplab/maint/+/plan/set
