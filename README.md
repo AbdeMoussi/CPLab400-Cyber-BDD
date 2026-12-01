@@ -4,7 +4,7 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 
 **Notre mission :** améliorer le projet sur deux axes :
 
-1. **Cybersécurité** — le projet d'origine faisait passer tout le MQTT en clair et en anonyme (voir les captures Wireshark dans [`docs/wireshark`](docs/wireshark)).
+1. **Cybersécurité** — le projet d'origine faisait passer tout le MQTT en clair et en anonyme (voir les captures Wireshark d'origine dans [`docs/wireshark-origine`](docs/wireshark-origine), et les nôtres après sécurisation dans [`docs/wireshark-securise`](docs/wireshark-securise)).
 2. **Base de données** — historiser les messages MQTT dans une base SQLite et les consulter depuis la supervision web via une API protégée.
 
 ```
@@ -45,7 +45,8 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 | [`web/supervision-https/`](web/supervision-https) | Supervision servie en HTTPS (`serve-https.js`, port 8443), connexion forcée en `wss://` sur 9443. |
 | [`web/supervision-historique/`](web/supervision-historique) | Supervision avec l'onglet **Historique SQL** (réservé au rôle admin) : graphiques, tableau, export CSV. |
 | [`scripts/`](scripts) | `generate-certs.sh` (CA + certificat serveur), `create-mqtt-users.ps1` (comptes Mosquitto). |
-| [`docs/wireshark/`](docs/wireshark) | Captures montrant le MQTT en clair du projet d'origine (CONNECT et PUBLISH lisibles). |
+| [`docs/wireshark-origine/`](docs/wireshark-origine) | Captures du projet d'origine (invethic) : MQTT en clair, CONNECT et PUBLISH lisibles. |
+| [`docs/wireshark-securise/`](docs/wireshark-securise) | Nos captures après sécurisation (wss/TLS, connexion refusée, ACL, API HTTPS), à comparer avec les captures d'origine. |
 
 ## Ce que nous avons ajouté
 
