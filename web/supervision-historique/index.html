@@ -160,7 +160,7 @@ body:not(.authenticated) header.bar,body:not(.authenticated) nav,body:not(.authe
     <div class="eyebrow">FESTO · CP LAB 404-1</div>
     <h2>Connexion à la supervision</h2>
     <p>Utilisez votre compte MQTT attribué par l'administrateur du laboratoire.</p>
-    <label for="url">Broker MQTT WebSocket</label><input id="url" type="text" placeholder="ws://192.168.1.10:9001" required autocomplete="url">
+    <label for="url">Broker MQTT WebSocket</label><input id="url" type="text" placeholder="wss://192.168.1.10:9443" required autocomplete="url">
     <label for="user">Identifiant</label><input id="user" type="text" placeholder="admin, cplab ou maintenance" required autocomplete="username">
     <label for="pass">Mot de passe</label><input id="pass" type="password" placeholder="Mot de passe MQTT" autocomplete="current-password" required>
     <button class="btn" id="connect" type="submit">Se connecter</button>
@@ -339,7 +339,7 @@ function store(k,v){ try{ localStorage.setItem("cplab."+k,v); }catch(e){} }
 function load(k,d){ try{ return localStorage.getItem("cplab."+k) ?? d; }catch(e){ return d; } }
 
 // ------------------------------------------------------------- connection
-$("#url").value = load("url", `ws://${location.hostname || "localhost"}:9001`);
+$("#url").value = load("url", `wss://${location.hostname || "localhost"}:9443`);
 $("#user").value = load("user", "");
 DEVICES.forEach(d => $("#target").insertAdjacentHTML("beforeend", `<option value="${d}">${d}</option>`));
 
@@ -347,8 +347,8 @@ function setStatus(ok, text){ $("#status").classList.toggle("ok", ok); $("#statu
 
 const ROLES = {
   admin:{label:"Administrateur",tabs:["home","prod","maint","dev","hist"],actions:["*"]},
-  cplab:{label:"Production",tabs:["home","prod"],actions:["sendOrder","resetProd"]},
-  maintenance:{label:"Maintenance",tabs:["home","maint","dev"],actions:["savePlan","ack","mcmd","msgTo","sendMsg"]}
+  cplab:{label:"Production",tabs:["home","prod"],actions:["sendOrder"]},
+  maintenance:{label:"Maintenance",tabs:["home","maint","dev"],actions:["savePlan","ack"]}
 };
 let activeRole=null;
 let apiAuth=null; // en-tête Basic de l'admin pour l'API historique, gardé en mémoire uniquement

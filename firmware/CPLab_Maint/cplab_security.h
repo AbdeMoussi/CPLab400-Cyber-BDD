@@ -14,10 +14,10 @@
 #include "config.h"
 
 #ifndef TECH_PIN
-#define TECH_PIN "0000"
+#define TECH_PIN ""
 #endif
 #ifndef ADMIN_PIN
-#define ADMIN_PIN "9999"
+#define ADMIN_PIN ""
 #endif
 
 namespace auth {

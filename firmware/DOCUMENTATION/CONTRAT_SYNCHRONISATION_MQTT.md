@@ -1,6 +1,6 @@
-# Contrat de synchronisation différée (à raccorder côté récepteur)
+# Contrat de synchronisation différée
 
-Cette documentation décrit uniquement le contrat nécessaire pour que les deux TAB5 v2 puissent vider leur file locale après une coupure. Le firmware de la tablette implémente l'enregistrement, l'envoi, les tentatives et le traitement des ACK. Il ne modifie pas les flows Node-RED.
+Les TAB5 enregistrent les événements en Flash et traitent les ACK. Le récepteur **CPLab Sync** est fourni dans [flows.json](../../nodered/flows.json). Le [protocole de recette](PROTOCOLE_TEST.md#5-continuité-hors-ligne-et-ack-avec-les-tab5) permet de vérifier les deux côtés.
 
 ## Topics
 
@@ -46,7 +46,7 @@ L'ACK doit reprendre exactement `event_id`. La TAB5 n'efface la ligne correspond
 ## Règles indispensables côté Node-RED
 
 1. S'abonner à `cplab/sync/+/event`.
-2. Dédupliquer sur `event_id` (clé unique dans la base ou la table d'historique).
+2. Dédupliquer les événements par appareil et identifiant. Le flow fourni garde les 5 000 derniers identifiants par appareil dans un cache périodiquement sauvegardé.
 3. Persister l'événement avant de publier l'ACK.
 4. Publier l'ACK sur `cplab/cmd/<device>/sync_ack` avec l'`event_id` reçu.
 5. Si un événement déjà traité est reçu une deuxième fois, ne pas créer un doublon, mais renvoyer quand même son ACK.
@@ -55,6 +55,10 @@ La TAB5 publie une seule entrée à la fois et la renvoie toutes les 5 secondes 
 
 ## ACL
 
-Le compte de chaque tablette doit pouvoir écrire son topic `sync/<device>/event` et lire `cmd/<device>/sync_ack`. Le compte Node-RED doit pouvoir lire `sync/+/event` et écrire les deux topics `sync_ack`. Un exemple est fourni dans `SECURITE_MQTT/acl.example`.
+Le compte de chaque tablette doit pouvoir écrire son topic `sync/<device>/event` et lire `cmd/<device>/sync_ack`. Le compte Node-RED doit pouvoir lire `sync/+/event` et écrire les deux topics `sync_ack`. Les comptes dédiés sont configurés dans [broker/acl](../../broker/acl). Node-RED accède au listener local 1883.
 
-Sans flow récepteur qui écrit l'événement et retourne l'ACK, la TAB5 conserve sa file et réessaie. Elle ne peut pas garantir seule l'enregistrement dans un serveur externe.
+## Persistance et limites
+
+Avec le flow fourni, l’écriture est effectuée dans `C:\Festo\Data\cplab_sync\events-AAAA-MM-JJ.ndjson`. Une retransmission reçue pendant l’écriture attend un nouvel essai. Après la fin de l’écriture, les doublons détectés reçoivent à nouveau un ACK. Un arrêt brutal avant la sauvegarde du cache ou une reprise au-delà de sa fenêtre peut entraîner un doublon dans le NDJSON. Le champ HMAC est conservé sans vérification côté récepteur.
+
+En l’absence d’ACK, la TAB5 effectue jusqu’à cinq renvois espacés d’environ cinq secondes. Elle déplace ensuite l’événement en DLQ et journalise `SYNC_DLQ` / `RETRY_EXCEEDED` si la Flash permet l’écriture. L’entrée reste en attente si l’écriture échoue.

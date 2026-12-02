@@ -20,6 +20,17 @@
  *
  **/
 
+const fs = require("node:fs");
+const path = require("node:path");
+
+const editorHashFile = path.join(__dirname, "editor-password.hash");
+const editorHash = fs.existsSync(editorHashFile)
+    ? fs.readFileSync(editorHashFile, "utf8").replace(/^\uFEFF/, "").trim()
+    : "";
+const editorUsers = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(editorHash)
+    ? [{ username: "admin", password: editorHash, permissions: "*" }]
+    : [];
+
 module.exports = {
 
 /*******************************************************************************
@@ -72,17 +83,10 @@ module.exports = {
  *  - httpStaticAuth
  ******************************************************************************/
 
-    /** To password protect the Node-RED editor and admin API, the following
-     * property can be used. See https://nodered.org/docs/security.html for details.
-     */
-    //adminAuth: {
-    //    type: "credentials",
-    //    users: [{
-    //        username: "admin",
-    //        password: "$2a$08$zZWtXTja0fB1pzD4sHCMyOCMYz2Z6dNbM6tl8sJogENOMcxWV9DN.",
-    //        permissions: "*"
-    //    }]
-    //},
+    adminAuth: {
+        type: "credentials",
+        users: editorUsers,
+    },
 
     /** The following property can be used to enable HTTPS
      * This property can be either an object, containing both a (private) key
@@ -544,7 +548,7 @@ module.exports = {
      *    global.get("os")
      */
     functionGlobalContext: {
-        // os:require('os'),
+        syncFs: fs.promises,
     },
 
     /** The maximum number of messages nodes will buffer internally as part of their

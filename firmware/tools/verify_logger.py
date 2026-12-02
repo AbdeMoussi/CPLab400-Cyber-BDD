@@ -5,10 +5,11 @@ Security v2.2:
   - Cryptographic HMAC-SHA256 verification (RFC 2104)
   - Backward compatibility with legacy CRC32
   - Audit trail sequence continuity checks (no dropped or duplicate seq)
-  - Monotonic timestamp and uptime progression checks
+  - Uptime progression checks within each boot
 """
 from __future__ import annotations
 import argparse
+from getpass import getpass
 import hashlib
 import hmac
 from pathlib import Path
@@ -31,12 +32,14 @@ def verify_row_integrity(base: str, signature: str, hmac_key: str | None, device
 
         for k in keys_to_try:
             calc_hmac = hmac.new(k.encode("utf-8"), base.encode("utf-8"), hashlib.sha256).hexdigest().upper()
-            if calc_hmac == sig:
-                return True, f"HMAC-SHA256 valide (clé: '{k}')"
+            if sig.isascii() and hmac.compare_digest(calc_hmac, sig):
+                return True, "HMAC-SHA256 valide"
         return False, f"HMAC-SHA256 invalide (reçu={sig[:8]}..., calculé={calc_hmac[:8]}...)"
 
     # Mode 2 : CRC32 historique (8 caractères hexadécimaux)
     if len(sig) == 8:
+        if hmac_key is not None:
+            return False, "CRC32 refusé : HMAC-SHA256 attendu avec une clé explicite"
         try:
             expected = int(sig, 16)
         except ValueError:
@@ -71,10 +74,12 @@ def verify(path: Path, hmac_key: str | None = None) -> tuple[int, list[str], dic
             
             # Format attendu : 13 champs avant signature
             # timestamp_utc;uptime_ms;boot;seq;event_id;device;role;event;state;value1;value2;value3;details
-            device_id = parts[5] if len(parts) > 5 else None
+            if len(parts) != 13:
+                errors.append(f"Ligne {line_no}: {len(parts)} champs avant signature, 13 attendus")
+                continue
 
             # 1. Vérification cryptographique / intégrité
-            ok, msg = verify_row_integrity(base, signature, hmac_key, device_id)
+            ok, msg = verify_row_integrity(base, signature, hmac_key, parts[5])
             if not ok:
                 errors.append(f"Ligne {line_no}: {msg}")
             else:
@@ -84,32 +89,33 @@ def verify(path: Path, hmac_key: str | None = None) -> tuple[int, list[str], dic
                     stats["crc32"] += 1
 
             # 2. Vérification de continuité de séquence et cohérence temporelle
-            if len(parts) >= 5:
-                try:
-                    uptime_ms = int(parts[1])
-                    boot_num = int(parts[2])
-                    seq_num = int(parts[3])
+            try:
+                uptime_ms = int(parts[1])
+                boot_num = int(parts[2])
+                seq_num = int(parts[3])
 
-                    if last_boot is not None and boot_num == last_boot:
-                        # Même session de boot : seq doit s'incrémenter exactement de 1
-                        if last_seq is not None and seq_num != last_seq + 1:
-                            errors.append(
-                                f"Ligne {line_no}: rupture de séquence détectée (boot {boot_num}, "
-                                f"précédent seq={last_seq}, actuel seq={seq_num})"
-                            )
-                        if last_uptime is not None and uptime_ms < last_uptime:
-                            errors.append(
-                                f"Ligne {line_no}: régression d'uptime détectée "
-                                f"(précédent={last_uptime}ms, actuel={uptime_ms}ms)"
-                            )
-                    last_boot = boot_num
-                    last_seq = seq_num
-                    last_uptime = uptime_ms
-                except ValueError:
-                    pass
+                if last_boot is not None and boot_num == last_boot:
+                    # Même session de boot : seq doit s'incrémenter exactement de 1
+                    if last_seq is not None and seq_num != last_seq + 1:
+                        errors.append(
+                            f"Ligne {line_no}: rupture de séquence détectée (boot {boot_num}, "
+                            f"précédent seq={last_seq}, actuel seq={seq_num})"
+                        )
+                    if last_uptime is not None and uptime_ms < last_uptime:
+                        errors.append(
+                            f"Ligne {line_no}: régression d'uptime détectée "
+                            f"(précédent={last_uptime}ms, actuel={uptime_ms}ms)"
+                        )
+                last_boot = boot_num
+                last_seq = seq_num
+                last_uptime = uptime_ms
+            except ValueError:
+                errors.append(f"Ligne {line_no}: uptime, boot ou seq invalide")
 
             checked += 1
 
+    if not checked:
+        errors.append("Aucune ligne de journal à vérifier")
     return checked, errors, stats
 
 
@@ -119,7 +125,14 @@ def main() -> int:
     )
     parser.add_argument("csv", nargs="+", type=Path, help="Fichiers CSV à vérifier")
     parser.add_argument("--key", type=str, default=None, help="Clé secrète HMAC-SHA256 personnalisée")
+    parser.add_argument("--ask-key", action="store_true", help="Demander la clé HMAC en saisie masquée")
     args = parser.parse_args()
+    if args.ask_key:
+        if args.key is not None:
+            parser.error("--ask-key et --key sont incompatibles")
+        args.key = getpass("Clé HMAC de la tablette : ")
+    if args.key == "":
+        parser.error("la clé HMAC doit être renseignée")
 
     failed = False
     for file in args.csv:

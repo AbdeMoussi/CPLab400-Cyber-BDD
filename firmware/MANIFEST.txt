@@ -5,7 +5,7 @@ CPLab_Maint/
   CPLab_Maint.ino
   config.h
   secrets.example.h
-  secrets.h (placeholders seulement ; configurer localement)
+  secrets.h (à créer localement à partir de secrets.example.h)
   cplab_common.h
   cplab_logger.h (LittleFS + queue NDJSON + ACK applicatif)
   cplab_security.h (PIN technicien/admin)
@@ -13,7 +13,7 @@ CPLab_ProdStation/
   CPLab_ProdStation.ino
   config.h
   secrets.example.h
-  secrets.h (placeholders seulement ; configurer localement)
+  secrets.h (à créer localement à partir de secrets.example.h)
   cplab_common.h
   cplab_logger.h
   cplab_security.h

@@ -1,83 +1,107 @@
-# Protocole de recette — TAB5 v2
+# Recette des deux TAB5
 
-Effectuer les essais sur banc, machine immobilisée si nécessaire, et avec un opérateur autorisé.
+Suivre d’abord le [guide d’installation du banc](../../README.md#refaire-le-tp-de-a-à-z). Les essais sur tablette se font sur le banc de TP, ligne immobilisée pour les manipulations de capteurs et les simulations. Utiliser des données fictives et saisir les PIN et mots de passe hors projection. Noter pour chaque essai la tablette, la version du firmware, le résultat et la trace observée.
 
-## 1. Préparation
+## 1. Contrôles de départ
 
-- Carte M5Tab5 sélectionnée dans Arduino IDE.
-- Profil de partition par défaut conservant la partition de données SPIFFS.
-- Deux comptes MQTT distincts et ACL adaptées.
-- `TECH_PIN` et `ADMIN_PIN` configurés dans le `secrets.h` local de chaque sketch : 4 à 8 chiffres, différents, non triviaux.
-- MicroSD retirée pour vérifier que le stockage interne fonctionne.
+1. Vérifier la carte `M5Tab5`, le profil de partition contenant `spiffs`, le câblage et les deux comptes MQTT distincts. Renseigner une CA, une clé HMAC différente sur chaque tablette et des PIN de 4 à 8 chiffres distincts.
+2. Démarrer Mosquitto puis Node-RED. Vérifier le broker à l’écoute sur 8883, les nœuds MQTT de Node-RED connectés et le flow **CPLab Sync** actif.
+3. Démarrer les deux tablettes sans microSD. Sur chacune, vérifier `FLASH` vert et ouvrir `Journal local`. Relever l’espace libre, le dernier `BOOT` et la file en attente.
+4. Sortir du journal et vérifier Wi-Fi et MQTTS. Les heartbeats attendus sont `cplab/hb/prod-st1` et `cplab/hb/maint-m1`, avec `tls:true`.
+5. Vérifier la télémétrie physique. Après deux détections Hall espacées, contrôler `count`, `cycle_ms` et `cadence` sur `cplab/prod/st1/count`. Vérifier l’état et l’activité de vibration sur `cplab/maint/m1/state`. Les autres stations du tableau de bord peuvent être simulées.
 
-## 2. Stockage local
+## 2. Essais de sécurité locale et de fonctionnement
 
-1. Démarrer chaque TAB5.
-2. Vérifier le voyant `FLASH` vert.
-3. Ouvrir le menu `Journal local`.
-4. Vérifier un espace libre non nul et des événements récents.
-5. Débrancher le Wi-Fi ou arrêter le broker.
-6. Produire des pièces sur la station production et provoquer des transitions de maintenance.
-7. Vérifier que le compteur/capteur continue de fonctionner et que la file locale augmente.
-8. Redémarrer une TAB5 et vérifier que les fichiers locaux et la file de synchronisation persistent.
+| Essai | Manipulation | Résultat et preuve |
+|---|---|---|
+| PIN technicien | Sur Maintenance, toucher **Seuils**. Entrer un faux PIN puis le PIN technicien. Modifier et enregistrer les seuils en gardant le seuil haut au-dessus du seuil bas. Redémarrer. | Refus puis ouverture, traces `AUTH_FAILURE`, `AUTH_SUCCESS` et `THRESHOLDS_CHANGED`. Les valeurs sont conservées. |
+| Permissions | Sur Production, tenter une remise à zéro, puis autoriser avec le PIN technicien sur un compteur de test. Sur Maintenance, essayer le PIN technicien dans **Administration**, puis saisir le PIN administrateur. Ouvrir **IP** depuis l’écran principal. | Remise à zéro locale protégée par PIN. Le PIN technicien est refusé pour Administration. Les écrans Administration et IP requièrent le PIN administrateur. Le bouton IP est absent des sous-écrans. |
+| Apprentissage | Sur Maintenance, attendre **EN MARCHE** stable, lancer l’apprentissage avec le PIN technicien et attendre dix secondes. Refaire l’essai à l’arrêt ou en simulation. | `LEARNING_COMPLETE` en fonctionnement réel. Refus hors de ces conditions, avec `LEARNING_REJECTED` et conservation des seuils. |
+| Clôture d’alerte | Déclencher une anomalie sur le banc ou démarrer une simulation. Appuyer sur **Prendre en compte**, puis tenter de clôturer pendant l’anomalie. Après retour à une condition normale et stabilisation du capteur, clôturer avec le PIN technicien. | Acquittement `ALERT_ACK`, mais alerte toujours ouverte. Refus tracé par `ALERT_CLOSE_REJECTED` / `CONDITION_ACTIVE` pendant l’anomalie, puis `ALERT_CLOSED` une fois les conditions de clôture remplies. |
+| Mode démonstration | Ouvrir **Administration**, démarrer une simulation de panne ou d’arrêt avec une nouvelle saisie du PIN administrateur. Observer les valeurs et attendre environ 20 s ou arrêter avec le PIN administrateur. | Bandeau **MODE DEMONSTRATION**, traces `SIMULATION_START` / `SIMULATION_SAMPLE` / `SIMULATION_END`, télémétrie avec `sim:true` et `demo_mode:true`. L’acquisition physique se poursuit. |
+| Verrouillage local | À faire en fin de séance sur la tablette. Commencer par une autorisation valide pour remettre à zéro le compteur d’échecs. Donner cinq faux PIN successifs, tenter le bon PIN pendant le blocage, puis redémarrer pendant celui-ci. Attendre 60 s après redémarrage avant de réessayer. | Blocage au cinquième échec, temporisation relancée au redémarrage, puis accès rétabli. Le journal contient `AUTH_FAILURE` et `AUTH_SUCCESS`, sans PIN saisi. |
 
-## 3. Synchronisation après reconnexion
+Les écrans de consultation restent disponibles. Une action protégée demande une nouvelle autorisation. Le code de la tablette protège les commandes prévues par le firmware. La protection de la machine repose sur les dispositifs de sécurité du banc.
 
-1. Vérifier que Node-RED écoute `cplab/sync/+/event`.
-2. Vérifier qu'il persiste les événements, déduplique `event_id`, puis renvoie un ACK sur `cplab/cmd/<device>/sync_ack`.
-3. Rétablir le réseau.
-4. Vérifier que les événements en attente arrivent dans l'ordre et que la file diminue.
-5. Bloquer temporairement l'ACK : l'entrée doit être renvoyée au bout d'environ 5 secondes.
-6. Envoyer deux fois le même événement dans le récepteur de test : la base ne doit contenir qu'une seule ligne pour cet ID.
+## 3. MQTTS, comptes et commandes distantes
 
-Le test complet nécessite le flow récepteur/ACK. Le code fourni réalise uniquement la partie TAB5.
+1. Suivre la [démo MQTT](../../docs/demo-securite-mqtt/LISEZMOI.md). Montrer successivement une connexion authentifiée, le refus avec une CA étrangère, le refus sans compte, puis la publication refusée au rôle Maintenance sur le topic inoffensif de la démo.
+2. Ouvrir la supervision avec le compte `admin`. Dans **Équipements**, cliquer **Identifier** sur Maintenance : l’identification de la bonne tablette confirme la chaîne de commande. Sur le même équipement, le bouton **Redemarrer** envoie la commande sans PIN ni jeton. Confirmer sur le banc, puis vérifier que la tablette reste en fonctionnement et que son journal contient `SECURITY_ALERT`, état `UNAUTH_REBOOT`. Le message de publication du navigateur confirme uniquement l’envoi MQTT.
+3. Pour la validation des seuils, utiliser le cas `thresholds` du [protocole MQTT de la tablette](../CPLab_Maint/CPLab_Maint.ino) avec le compte superviseur du banc. Vérifier `ACTION_REJECTED`, état `LOCAL_PIN_REQUIRED` et des seuils inchangés. Les commandes de simulation à distance sont également refusées, avec `LOCAL_ADMIN_REQUIRED`. Utiliser l’interface de la tablette pour les essais positifs.
+4. Si Wireshark est disponible, comparez les [captures historiques](../../docs/wireshark-securise/README.md) avec votre trafic sur 8883. Le heartbeat `tls:true` décrit la configuration du firmware. La négociation TLS et le refus avec une autre CA démontrent des propriétés différentes et complémentaires.
 
-## 4. PIN et permissions
+## 4. Intégrité CSV, sans matériel
 
-- PIN technicien : autorise apprentissage, réglage des seuils, clôture d'alerte et remise à zéro du compteur Production.
-- PIN administrateur : ouvre Administration, autorise séparément chaque simulation et protège le changement d'adresse IP du broker.
-- Un PIN technicien ne doit pas ouvrir Administration.
-- Après cinq échecs, l'entrée est bloquée 60 secondes ; redémarrer la tablette pendant le blocage ne doit pas rétablir immédiatement l'accès.
-- Aucun verrouillage automatique de l'écran : les écrans de consultation restent visibles, mais chaque action sensible redemande son PIN.
+Depuis la racine du dépôt, sous PowerShell avec Python 3.10 ou plus. Si la commande `python` n’est pas trouvée sur Windows, essayez `py -3`.
 
-## 5. Maintenance
+```powershell
+$verificateur = 'firmware/tools/verify_logger.py'
+$exemples = 'firmware/exemples_csv'
+python $verificateur "$exemples/prod-st1_exemple_hmac.csv" "$exemples/maint-m1_exemple_hmac.csv"
+$LASTEXITCODE  # 0 : quatre lignes valides par fichier
+python $verificateur "$exemples/prod-st1_demo_modifie.csv"
+$LASTEXITCODE  # 1 : HMAC-SHA256 invalide à la ligne 4
+```
 
-1. Attendre l'état `EN MARCHE` stable.
-2. Démarrer l'apprentissage avec le PIN technicien.
-3. Vérifier la collecte de dix secondes, l'enregistrement des seuils et l'événement `LEARNING_COMPLETE`.
-4. Refaire l'essai en état arrêt/anomalie ou en simulation : l'apprentissage doit être refusé.
-5. Provoquer une anomalie réelle ou simulée.
-6. Appuyer sur `Prendre en compte` : l'événement passe à acquitté, mais reste ouvert.
-7. Essayer `Clôturer alerte` pendant l'anomalie : refus attendu.
-8. Après disparition de la condition, saisir le PIN technicien et clôturer l'alerte.
+Pour isoler le contrôle de séquence sans modifier les signatures, enlever uniquement la troisième ligne du fichier d’exemple dans une copie temporaire. Le vérificateur doit signaler une rupture de séquence et rendre 1.
 
-## 6. Mode démonstration
+```powershell
+$copie = Join-Path $env:TEMP ('cplab-trou-' + [guid]::NewGuid() + '.csv')
+$lignes = Get-Content -Encoding UTF8 "$exemples/prod-st1_exemple_hmac.csv"
+$lignes[0..1 + 3..($lignes.Count - 1)] | Set-Content -Encoding UTF8 $copie
+python $verificateur $copie
+$LASTEXITCODE  # 1
+```
 
-1. Ouvrir Administration avec le PIN administrateur.
-2. Démarrer une simulation de panne ou d'arrêt ; saisir à nouveau le PIN administrateur.
-3. Vérifier l'indicateur `MODE DEMONSTRATION` et les événements `SIMULATION_START` / `SIMULATION_SAMPLE`.
-4. Arrêter la simulation ou attendre le délai automatique de 20 secondes.
-5. Vérifier que les valeurs physiques continuent d'être acquises et que `sim=true` / `demo_mode=true` est publié pendant la simulation.
+Pour un CSV déjà extrait de LittleFS, lancer `python firmware/tools/verify_logger.py --ask-key chemin/vers/journal.csv` et saisir la clé du firmware ayant produit le fichier. L’option exige une signature HMAC et refuse le CRC32 historique. L’écran **Journal local** présente les événements récents. Le firmware ne propose pas de bouton d’export CSV ou DLQ. La démonstration reproductible du HMAC utilise les CSV fournis. Le HMAC authentifie chaque ligne avec la clé partagée. La numérotation détecte les trous visibles dans un même démarrage, avec une limite aux extrémités d’un fichier.
 
-## 7. Sécurité et intégrité
+## 5. Continuité hors ligne et ACK, avec les TAB5
 
-- Tester un mot de passe invalide et le verrouillage après cinq tentatives.
-- Vérifier dans le journal `AUTH_SUCCESS` / `AUTH_FAILURE` sans présence du PIN en clair.
-- Vérifier les ACL Mosquitto : les actions reçues par MQTT doivent provenir du compte superviseur prévu.
-- Vérifier les CSV fournis ou un CSV extrait séparément de la partition avec `python tools/verify_logger.py chemin\vers\fichier.csv`. Aucun bouton d'export CSV local n'est livré dans ce firmware.
+Sur le **serveur** Windows, ouvrir une console d’observation depuis PowerShell.
 
-## 8. Limites de la recette
+```powershell
+$Mosq = 'C:\Program Files\mosquitto'
+& "$Mosq\mosquitto_sub.exe" -h 127.0.0.1 -p 1883 -v -t 'cplab/sync/+/event' -t 'cplab/cmd/+/sync_ack'
+```
 
-- Le comportement de stockage dépend du profil de partition réel. Le profil Arduino M5Tab5 doit conserver une partition de données labellisée `spiffs`.
-- Un test hors réseau complet nécessite le récepteur Node-RED configuré pour persister et ACKer.
-- Ce firmware n'est pas un système de sécurité machine certifié et ne remplace pas un arrêt d'urgence, un relais de sécurité ou un interverrouillage.
-- Aucune compilation ou vérification électrique sur votre matériel physique n'a été effectuée dans cet environnement.
+1. Attendre une file vide ou proche de zéro. Couper la connexion du banc côté tablette, ou arrêter le broker du TP. Sur Production, déclencher deux ou trois passages du capteur Hall. Sur Maintenance, provoquer une transition d’état.
+2. Vérifier que le compteur ou la mesure continue et que le tactile reste réactif pendant les tentatives de reconnexion. Ouvrir le journal et vérifier que la file en attente progresse. Redémarrer une tablette encore hors ligne et vérifier la persistance du stockage.
+3. Rétablir la connexion, attendre le retour de Node-RED et vérifier que chaque événement observé est suivi d’un ACK portant le même `event_id`. La file se vide et le heartbeat indique `pending_sync_bytes:0`.
+4. Dans `C:\Festo\Data\cplab_sync\events-AAAA-MM-JJ.ndjson`, retrouver les mêmes identifiants. Le jour du nom de fichier est le jour UTC de réception. Ces événements sont dans le NDJSON. Les mesures de la supervision vont dans SQLite.
 
+### Doublon sur le récepteur, sans tablette
 
-## Sécurité des seuils et de la configuration réseau
+Garder la console d’observation ouverte et lancer ceci dans une deuxième console sur le serveur. L’identifiant est propre à chaque exécution.
 
-1. Depuis Maintenance, ouvrir `Seuils` : le PIN technicien doit être demandé.
-2. Modifier les seuils bas/haut, enregistrer, redémarrer : les valeurs doivent être conservées.
-3. Envoyer une commande MQTT `thresholds` : elle doit être refusée et journalisée `LOCAL_PIN_REQUIRED`.
-4. Depuis l'écran principal, toucher `IP` : le PIN administrateur doit être demandé avant l'ouverture du clavier réseau.
-5. Depuis un écran de journal/administration, vérifier que le bouton IP n'est pas affiché.
+```powershell
+$Mosq = 'C:\Program Files\mosquitto'
+$eventId = 'bench-sync-' + [guid]::NewGuid()
+$payload = @{ device = 'bench-sync'; event_id = $eventId; event = 'BENCH_TEST' } | ConvertTo-Json -Compress
+$payload | & "$Mosq\mosquitto_pub.exe" -h 127.0.0.1 -p 1883 -t 'cplab/sync/bench-sync/event' -q 1 -s
+# Attendre l’ACK sur cplab/cmd/bench-sync/sync_ack avant de renvoyer.
+$payload | & "$Mosq\mosquitto_pub.exe" -h 127.0.0.1 -p 1883 -t 'cplab/sync/bench-sync/event' -q 1 -s
+Select-String -Path 'C:\Festo\Data\cplab_sync\events-*.ndjson' -SimpleMatch $eventId | Measure-Object
+```
+
+Attendu avec le même flow actif : deux ACK identiques et `Count : 1` dans les fichiers NDJSON. Utiliser le répertoire réel si la variable `CPLAB_SYNC_DIR` a été changée.
+
+Sans broker, lancer `node --test nodered/test-sync.js` depuis la racine avec Node.js 24. Ces tests vérifient l’écriture unique en cas de doublon et la reprise après une erreur de stockage.
+
+### Quarantaine DLQ, avec une tablette
+
+1. Avec Mosquitto toujours actif, désactiver temporairement l’onglet **CPLab Sync** dans Node-RED et déployer. Garder la console d’observation ouverte.
+2. Déclencher un événement Production. Pour le même `event_id`, relever l’envoi initial, puis jusqu’à cinq renvois espacés d’environ 5 s. Sans ACK, vers 30 s, vérifier `SYNC_DLQ` / `RETRY_EXCEEDED` dans le journal local de la tablette. Le firmware écrit l’événement dans `/<device>.dlq.ndjson` en Flash.
+3. Réactiver **CPLab Sync** et déployer. Créer un nouvel événement et vérifier son ACK et la reprise de la vidange. L’entrée mise en quarantaine ne repart pas automatiquement. Si la Flash ne permet pas l’écriture en quarantaine, l’entrée reste en attente.
+
+## 6. Dépannage par symptôme
+
+| Symptôme | Vérification et correction |
+|---|---|
+| `secrets.h: No such file`, erreur `ROOT_CA_CERT` ou `LOG_HMAC_KEY` | Copier le modèle dans chaque dossier de sketch. Coller le PEM de la CA (pas la clé privée ni le certificat serveur), conserver les fins de ligne `\n` et renseigner la clé HMAC propre à la tablette. |
+| Wi-Fi vert, MQTTS indisponible | Vérifier l’IP mémorisée dans **IP**, le 8883 depuis un autre PC, le SAN du certificat et la CA réellement flashée. Vérifier la date de la tablette, l’accès NTP et les journaux Mosquitto. Un refus MQTT après TLS indique souvent un mauvais compte ou mot de passe. |
+| MQTT connecté, mais aucun état ni ACK de la tablette | Vérifier que le compte correspond à la tablette et que son identifiant (`prod-st1` ou `maint-m1`) correspond aux topics de `broker/acl`. Après changement de numéro de station ou de machine, adapter les règles et redémarrer le broker. |
+| `FLASH` rouge | Vérifier la carte, le profil contenant une partition `spiffs` et la place restante. Préserver la partition et les journaux avant toute réinitialisation. |
+| La file ne se vide pas | Observer les deux topics, vérifier l’onglet **CPLab Sync**, `CPLAB_SYNC_DIR`, les droits d’écriture et le débogage Node-RED. L’ACK doit viser la bonne tablette et reprendre le même identifiant. |
+| Échec HMAC sur toutes les lignes | Vérifier la clé utilisée à l’époque de l’enregistrement et garder une copie du CSV avant toute conversion. Après rotation de clé, conserver l’ancienne clé avec la période qu’elle couvre. `UNSYNCED` désigne une date UTC indisponible. |
+| Éditeur Node-RED inaccessible | Vérifier le certificat, le fichier `editor-password.hash` dans le répertoire utilisateur Node-RED et l’absence d’extension `.txt`. Générer un nouveau hash avec `node-red admin hash-pw` et redémarrer Node-RED si nécessaire. |
+| Historique vide ou inaccessible | Vérifier `mesures` avec le nœud **Vérifier Table**, l’activité MQTT, l’URL HTTPS, la CA, l’ouverture de la page principale en `file://` et le compte admin. Le code 401 vient de l’authentification, 429 du blocage temporaire et 503 de l’absence de configuration de l’API. |

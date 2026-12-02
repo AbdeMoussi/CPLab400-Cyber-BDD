@@ -1224,58 +1224,16 @@
         "id": "cplabs_dedup",
         "type": "function",
         "z": "cplabsync",
-        "name": "Dedup event_id",
-        "func": "// Contrat : DOCUMENTATION/CONTRAT_SYNCHRONISATION_MQTT.md\nconst ev = msg.payload;\nconst topicDev = msg.topic.split(\"/\")[2];\nif (!ev || typeof ev !== \"object\" || typeof ev.event_id !== \"string\" || !ev.event_id) {\n    node.warn(\"Evenement sync invalide sur \" + msg.topic);\n    return null;\n}\nif (ev.device !== topicDev || !/^[a-z0-9-]+$/.test(topicDev)) {\n    node.warn(\"device incoherent : \" + ev.device + \" / \" + topicDev);\n    return null;\n}\n\nmsg.ack = {\n    topic: \"cplab/cmd/\" + topicDev + \"/sync_ack\",\n    payload: JSON.stringify({ event_id: ev.event_id }),\n    qos: 1,\n    retain: false\n};\n\nconst seen = flow.get(\"sync_seen\", \"file\") || {};\nif ((seen[topicDev] || []).includes(ev.event_id)) {\n    // Doublon : pas de nouvelle ligne, mais ACK renvoye quand meme\n    const n = (context.get(\"dups\") || 0) + 1;\n    context.set(\"dups\", n);\n    node.status({ fill: \"yellow\", shape: \"ring\", text: \"doublon \" + ev.event_id + \" (\" + n + \")\" });\n    return [null, msg.ack];\n}\n\nconst day = new Date().toISOString().slice(0, 10);\nmsg.filename = env.get(\"CPLAB_SYNC_DIR\") + \"/events-\" + day + \".ndjson\";\nmsg.payload = JSON.stringify(Object.assign({ received_utc: new Date().toISOString() }, ev));\nmsg.event = ev;\nreturn [msg, null];",
-        "outputs": 2,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 360,
-        "y": 120,
-        "wires": [
-            [
-                "cplabs_file"
-            ],
-            [
-                "cplabs_out"
-            ]
-        ]
-    },
-    {
-        "id": "cplabs_file",
-        "type": "file",
-        "z": "cplabsync",
-        "name": "Append NDJSON",
-        "filename": "filename",
-        "filenameType": "msg",
-        "appendNewline": true,
-        "createDir": true,
-        "overwriteFile": "false",
-        "encoding": "utf8",
-        "x": 570,
-        "y": 100,
-        "wires": [
-            [
-                "cplabs_mark"
-            ]
-        ]
-    },
-    {
-        "id": "cplabs_mark",
-        "type": "function",
-        "z": "cplabsync",
-        "name": "Marquer + ACK",
-        "func": "// Appele apres l'ecriture disque : on peut marquer l'evenement et l'ACKer\nconst dev = msg.event.device;\nconst seen = flow.get(\"sync_seen\", \"file\") || {};\nconst list = seen[dev] || [];\nlist.push(msg.event.event_id);\nif (list.length > 5000) list.splice(0, list.length - 5000);\nseen[dev] = list;\nflow.set(\"sync_seen\", seen, \"file\");\n\nconst n = (context.get(\"count\") || 0) + 1;\ncontext.set(\"count\", n);\nnode.status({ fill: \"green\", shape: \"dot\", text: n + \" persistes, dernier \" + msg.event.event_id });\nreturn msg.ack;",
+        "name": "Dedup + append NDJSON + ACK",
+        "func": "// Contrat : firmware/DOCUMENTATION/CONTRAT_SYNCHRONISATION_MQTT.md\nconst ev = msg.payload;\nconst dev = msg.topic.split(\"/\")[2];\nif (!ev || typeof ev !== \"object\" || typeof ev.event_id !== \"string\" || !ev.event_id) {\n    node.warn(\"Evenement sync invalide sur \" + msg.topic);\n    return null;\n}\nif (ev.device !== dev || !/^[a-z0-9-]+$/.test(dev)) {\n    node.warn(\"device incoherent : \" + ev.device + \" / \" + dev);\n    return null;\n}\n\nconst ack = {\n    topic: \"cplab/cmd/\" + dev + \"/sync_ack\",\n    payload: JSON.stringify({ event_id: ev.event_id }),\n    qos: 1,\n    retain: false\n};\nconst seen = flow.get(\"sync_seen\", \"file\") || {};\nif (Object.hasOwn(seen, dev) && seen[dev].includes(ev.event_id)) {\n    node.status({ fill: \"yellow\", shape: \"ring\", text: \"doublon \" + ev.event_id });\n    return ack;\n}\n\nconst pending = context.get(\"sync_pending\");\nconst key = JSON.stringify([dev, ev.event_id]);\nif (Object.hasOwn(pending, key)) return null;\n\npending[key] = true;\ntry {\n    const fs = global.get(\"syncFs\");\n    const dir = env.get(\"CPLAB_SYNC_DIR\");\n    const received = new Date().toISOString();\n    const filename = dir + \"/events-\" + received.slice(0, 10) + \".ndjson\";\n    const line = JSON.stringify({ ...ev, received_utc: received }) + \"\\n\";\n    await fs.mkdir(dir, { recursive: true });\n    await fs.appendFile(filename, line, { encoding: \"utf8\", flush: true });\n\n    const current = flow.get(\"sync_seen\", \"file\") || {};\n    const list = Object.hasOwn(current, dev) ? current[dev] : [];\n    list.push(ev.event_id);\n    if (list.length > 5000) list.splice(0, list.length - 5000);\n    current[dev] = list;\n    flow.set(\"sync_seen\", current, \"file\");\n    node.status({ fill: \"green\", shape: \"dot\", text: \"persiste \" + ev.event_id });\n    return ack;\n} finally {\n    delete pending[key];\n}",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
-        "initialize": "",
+        "initialize": "context.set(\"sync_pending\", {});",
         "finalize": "",
         "libs": [],
-        "x": 770,
-        "y": 100,
+        "x": 460,
+        "y": 120,
         "wires": [
             [
                 "cplabs_out"
@@ -1306,9 +1264,7 @@
         "z": "cplabsync",
         "name": "Erreur ecriture (pas d'ACK)",
         "scope": [
-            "cplabs_file",
-            "cplabs_dedup",
-            "cplabs_mark"
+            "cplabs_dedup"
         ],
         "uncaught": false,
         "x": 170,

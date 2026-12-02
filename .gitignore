@@ -6,6 +6,7 @@ broker/certs/*.srl
 broker/certs/*.csr
 broker/certs/server.ext
 nodered/api-users.json
+nodered/editor-password.hash
 nodered/flows_cred.json
 nodered/.config.*.json
 nodered/certs/

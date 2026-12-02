@@ -7,15 +7,15 @@ Firmware des deux terminaux M5Stack TAB5 : un terminal de comptage de production
 ### Sécurité Réseau & Transport (v2.2)
 
 - **MQTTS / TLS natif (port 8883)** via `WiFiClientSecure` : chiffrement complet de la liaison réseau sans passer par le port 1883 en clair.
-- Prise en charge des certificats CA racine (`ROOT_CA_CERT`) pour validation stricte du broker, avec mode de repli chiffré (`setInsecure`) pour banc d'essai de TP.
+- Le certificat CA racine (`ROOT_CA_CERT`) est requis en MQTTS pour vérifier l’identité du broker.
 - **Protection des commandes distantes critiques** : la commande de redémarrage à distance (`reboot`) exige impérativement un PIN Administrateur ou un jeton secret (`REMOTE_ACTION_TOKEN`). Toute tentative non autorisée est rejetée et auditée.
 
 ### Stockage, Intégrité et Continuité (v2.2)
 
 - Journaux locaux dans la Flash interne via LittleFS : aucune carte microSD n'est requise.
 - Écriture indépendante de la connexion Wi-Fi/MQTT.
-- **Intégrité cryptographique par HMAC-SHA256 (RFC 2104)** : remplace l'ancien CRC32 pour garantir l'inviolabilité et la non-répudiation des traces d'audit.
-- **Résolution du blocage tête de ligne (Dead-Letter Queue)** : après 5 tentatives infructueuses sans ACK, l'événement bloqué est transféré dans un fichier de quarantaine (`.dlq.ndjson`), débloquant instantanément la file de synchronisation.
+- **Intégrité cryptographique par HMAC-SHA256 (RFC 2104)** : remplace l'ancien CRC32 pour authentifier le contenu de chaque ligne à l’aide d’une clé secrète partagée.
+- **Résolution du blocage tête de ligne (Dead-Letter Queue)** : après l’envoi initial et 5 renvois sans ACK, l'événement bloqué est transféré dans un fichier de quarantaine (`.dlq.ndjson`), débloquant instantanément la file de synchronisation.
 - Compaction optimisée par tampon de transfert de 512 octets (supprime les gels de l'écran tactile).
 - Un CSV local par terminal, avec horodatage UTC (NTP puis RTC), temps depuis démarrage, numéro de démarrage, séquence, identifiant d'événement et signature HMAC-SHA256.
 - Rotation du journal local : fichier courant et fichier précédent.
@@ -34,7 +34,7 @@ Firmware des deux terminaux M5Stack TAB5 : un terminal de comptage de production
 - Cinq PIN incorrects déclenchent un blocage local de 60 secondes, conservé en mémoire non volatile ; un redémarrage pendant le blocage ne le contourne pas.
 - Les PIN doivent être distincts et configurés dans chaque `secrets.h`.
 
-Cette protection est un contrôle d'accès local pour le prototype, pas une frontière inviolable contre un attaquant qui dispose d'un accès physique ou peut extraire le firmware. Les actions distantes MQTT restent contrôlées par les identifiants et ACL du broker, pas par le PIN local.
+Cette protection est un contrôle d'accès local pour le prototype, pas une frontière inviolable contre un attaquant qui dispose d'un accès physique ou peut extraire le firmware. Les identifiants et ACL du broker contrôlent l’accès aux topics MQTT. Le redémarrage distant exige de plus le PIN administrateur ou le jeton dédié.
 
 ### Maintenance et démonstration
 
@@ -59,7 +59,7 @@ Cette protection est un contrôle d'accès local pour le prototype, pas une fron
 - `DOCUMENTATION/` : matrice fonctionnelle, protocole de recette, contrat de synchronisation différée et brochage des capteurs.
 - `SECURITE_MQTT/` : exemple d'ACL Mosquitto mis à jour pour la synchronisation.
 - `exemples_csv/` : exemples de journaux fictifs.
-- `tools/verify_logger.py` : vérification des CRC32 des lignes CSV.
+- `tools/verify_logger.py` : vérification HMAC-SHA256, CRC32 historique et séquences CSV.
 
 Les deux dossiers contiennent leurs propres copies de `cplab_common.h`, `cplab_logger.h` et `cplab_security.h`. Ne pas modifier une seule copie sans répercuter le changement dans l'autre.
 
@@ -96,7 +96,7 @@ Pour chaque sketch (`CPLab_ProdStation` et `CPLab_Maint`) :
 1. Ouvrir le dossier du sketch et copier `secrets.example.h` vers `secrets.h` si nécessaire.
 2. Renseigner `WIFI_SSID`, `WIFI_PASS`, `MQTT_USER` et `MQTT_PASS`.
 3. Définir `TECH_PIN` et `ADMIN_PIN` avec deux codes numériques différents de 4 à 8 chiffres. Ne pas utiliser `0000`. Le placeholder `A_MODIFIER` désactive volontairement les actions protégées.
-4. Vérifier `BROKER_HOST` dans `config.h` (valeur initiale actuelle : `10.59.98.65`).
+4. Configurer `BROKER_HOST` dans `config.h` avec l’IP du serveur. Mettre la CA du broker dans `ROOT_CA_CERT`, définir une clé `LOG_HMAC_KEY` propre à la tablette et laisser `REMOTE_ACTION_TOKEN` vide si le jeton n’est pas utilisé.
 5. Vérifier `MACHINE_NUM`, `STATION_NUM` et les broches de capteurs.
 6. Ne jamais partager `secrets.h` ni le pousser sur Git.
 
@@ -118,15 +118,15 @@ Après le premier démarrage, la partition interne vierge est initialisée pour 
 
 En cas d'erreur de montage après initialisation, le firmware ne formate pas automatiquement la partition : il réessaie périodiquement et garde les données intactes. Vérifier le profil de partition avant de réinstaller.
 
-## 6. Synchronisation différée — raccord requis côté récepteur
+## 6. Synchronisation différée
 
-Le firmware TAB5 implémente l'émission et le traitement des ACK, mais ne modifie pas les flows Node-RED.
+Le firmware TAB5 traite les ACK. Le flow **CPLab Sync** est fourni dans [`nodered/flows.json`](../nodered/flows.json).
 
 - La production publie les événements en attente sur `cplab/sync/prod-st1/event`.
 - La maintenance publie sur `cplab/sync/maint-m1/event`.
 - Après persistance et déduplication d'un événement, Node-RED doit publier `{"event_id":"..."}` sur `cplab/cmd/<deviceId>/sync_ack`.
 - Le serveur doit dédupliquer chaque événement via `event_id`, car la livraison est au moins une fois.
-- Sans flow récepteur qui retourne un ACK, la tablette conservera la file et renverra le même événement.
+- Après l’envoi initial et cinq renvois sans ACK, l’événement est placé en quarantaine si la Flash permet l’écriture.
 
 Le contrat complet et la structure du payload sont dans `DOCUMENTATION/CONTRAT_SYNCHRONISATION_MQTT.md`. L'ACL exemple inclut les permissions nécessaires.
 
@@ -144,7 +144,7 @@ Le contrat complet et la structure du payload sont dans `DOCUMENTATION/CONTRAT_S
 
 `timestamp_utc;uptime_ms;boot;seq;event_id;device;role;event;state;value1;value2;value3;details;hmac_sha256`
 
-Le HMAC-SHA256 (RFC 2104) garantit l'intégrité cryptographique et la non-répudiation des traces : toute falsification de date, valeur ou état invalide la signature.
+Le HMAC-SHA256 permet de détecter les modifications de ligne sans la clé. Avec la même clé, le firmware et le vérificateur calculent le même HMAC.
 
 ## 8. Permissions des actions locales
 
@@ -154,7 +154,7 @@ Le HMAC-SHA256 (RFC 2104) garantit l'intégrité cryptographique et la non-répu
 | Technicien (PIN) | Apprentissage normal, réglage des seuils vibratoires, clôture d'une alerte résolue, réinitialiser le compteur de production |
 | Administrateur (PIN) | Ouvrir Administration, démarrer/arrêter une simulation, modifier l'adresse IP du broker |
 
-Chaque action protégée ouvre sa propre demande de PIN. Il n'y a donc pas de verrouillage automatique de session ni de délai de déconnexion de l'écran. Les actions distantes MQTT sensibles sont soumises à authentification (PIN admin ou jeton secret).
+Chaque action protégée ouvre sa propre demande de PIN. Il n'y a donc pas de verrouillage automatique de session ni de délai de déconnexion de l'écran. La commande distante de redémarrage comporte une vérification d’identifiants supplémentaire.
 
 ## 9. Outils et tests
 
@@ -164,7 +164,7 @@ Vérifier les CSV avec le script d'audit cryptographique et de continuité séqu
 python tools/verify_logger.py exemples_csv/prod-st1_exemple_hmac.csv exemples_csv/maint-m1_exemple_hmac.csv
 ```
 
-Le script vérifie la validité des HMAC-SHA256 (et CRC32 historiques), ainsi que la stricte continuité des numéros de séquence `seq` pour prouver qu'aucune ligne n'a été tronquée ou injectée.
+Le script vérifie le HMAC-SHA256 et les ruptures de séquence visibles au sein d’un démarrage. Il accepte aussi les CRC32 historiques quand on vérifie les exemples sans clé. Utiliser `--ask-key` avec un journal du banc pour exiger le HMAC.
 
 Suivre impérativement `DOCUMENTATION/PROTOCOLE_TEST.md` avant la démonstration, notamment le test réseau coupé / rétabli avec ACK Node-RED.
 

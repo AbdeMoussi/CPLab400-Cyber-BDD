@@ -3,9 +3,33 @@ topic readwrite cplab/#
 
 user cplab
 topic read cplab/#
-topic write cplab/#
+topic write cplab/prod/order
 
 user maintenance
 topic read cplab/#
 topic write cplab/maint/+/ack
 topic write cplab/maint/+/plan/set
+
+user tab5-prod-st1
+topic write cplab/prod/st1/count
+topic write cplab/status/prod-st1
+topic write cplab/hb/prod-st1
+topic write cplab/ack/prod-st1
+topic write cplab/sync/prod-st1/event
+topic read  cplab/cmd/prod-st1/#
+topic read  cplab/cmd/all/msg
+topic read  cplab/cmd/prod/msg
+topic read  cplab/prod/order
+topic read  cplab/prod/st2/count
+
+user tab5-maint-m1
+topic write cplab/maint/m1/state
+topic write cplab/maint/m1/ack
+topic write cplab/status/maint-m1
+topic write cplab/hb/maint-m1
+topic write cplab/ack/maint-m1
+topic write cplab/sync/maint-m1/event
+topic read  cplab/cmd/maint-m1/#
+topic read  cplab/cmd/all/msg
+topic read  cplab/cmd/maint/msg
+topic read  cplab/maint/m1/stats

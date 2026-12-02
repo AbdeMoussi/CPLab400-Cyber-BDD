@@ -14,12 +14,11 @@
 
 // --- Sécurité cryptographique et réseau v2.2 ---
 // Certificat CA racine du broker Mosquitto (format PEM).
-// Si laisse vide ou "INSECURE", le chiffrement TLS s'active en mode setInsecure()
-// (chiffrement complet sans verification d'autorite pour banc d'essai de TP).
+// Obligatoire en MQTTS. Coller le contenu de broker/certs/ca.crt au format PEM.
 #define ROOT_CA_CERT ""
 
-// Clé secrète pour le calcul du HMAC-SHA256 des journaux d'audit locaux (inviolabilité)
-#define LOG_HMAC_KEY "CPLab-Secret-HMAC-Key-v2.1"
+// Remplacer par une cle aleatoire propre a cette tablette avant televersement.
+#define LOG_HMAC_KEY ""
 
-// Token secret pour les commandes d'administration distantes (ex: reboot authentifié)
-#define REMOTE_ACTION_TOKEN "CPLab-Admin-Token-2026"
+// Laisser vide pour desactiver l'option du jeton de redemarrage distant.
+#define REMOTE_ACTION_TOKEN ""

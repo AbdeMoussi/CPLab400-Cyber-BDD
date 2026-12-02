@@ -144,7 +144,7 @@ body:not(.authenticated) header.bar,body:not(.authenticated) nav,body:not(.authe
     <div class="eyebrow">FESTO · CP LAB 404-1</div>
     <h2>Connexion à la supervision</h2>
     <p>Utilisez votre compte MQTT attribué par l'administrateur du laboratoire.</p>
-    <label for="url">Broker MQTT WebSocket</label><input id="url" type="text" placeholder="ws://192.168.1.10:9001" required autocomplete="url">
+    <label for="url">Broker MQTT WebSocket</label><input id="url" type="text" placeholder="wss://192.168.1.10:9443" required autocomplete="url">
     <label for="user">Identifiant</label><input id="user" type="text" placeholder="admin, cplab ou maintenance" required autocomplete="username">
     <label for="pass">Mot de passe</label><input id="pass" type="password" placeholder="Mot de passe MQTT" autocomplete="current-password" required>
     <button class="btn" id="connect" type="submit">Se connecter</button>
@@ -305,8 +305,8 @@ function setStatus(ok, text){ $("#status").classList.toggle("ok", ok); $("#statu
 
 const ROLES = {
   admin:{label:"Administrateur",tabs:["home","prod","maint","dev"],actions:["*"]},
-  cplab:{label:"Production",tabs:["home","prod"],actions:["sendOrder","resetProd"]},
-  maintenance:{label:"Maintenance",tabs:["home","maint","dev"],actions:["savePlan","ack","mcmd","msgTo","sendMsg"]}
+  cplab:{label:"Production",tabs:["home","prod"],actions:["sendOrder"]},
+  maintenance:{label:"Maintenance",tabs:["home","maint","dev"],actions:["savePlan","ack"]}
 };
 let activeRole=null;
 function canAction(a){return !!activeRole && (activeRole.actions.includes("*") || activeRole.actions.includes(a));}

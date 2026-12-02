@@ -10,19 +10,23 @@
 #  Les mots de passe sont demandés en saisie masquée et ne s'affichent jamais.
 # =====================================================================
 
-# ---- À ADAPTER AU BANC ------------------------------------------------
-$broker      = "10.75.244.65"                        # IP réelle du PC broker
-$port        = 8883                                  # MQTTS
-$ca          = "$PSScriptRoot\certs\ca.crt"          # CA publique CPLab (CPLab Local CA)
-$autreCa     = "$PSScriptRoot\certs\autre_ca.crt"    # CA indépendante, pour le refus TLS
+param(
+    [string]$Broker = "127.0.0.1",
+    [int]$Port = 8883,
+    [string]$MosquittoDir = "C:\Program Files\mosquitto",
+    [string]$Ca = "$PSScriptRoot\..\..\broker\certs\ca.crt",
+    [string]$AutreCa = "$PSScriptRoot\..\..\broker\certs\autre_ca.crt"
+)
+
+# Le nom ou l'IP de Broker doit figurer dans le certificat du serveur.
 $superviseur = "admin"                               # compte superviseur (lecture/écriture cplab/#)
 $maintenance = "maintenance"                         # compte maintenance (écriture limitée à ack et plan)
 $topicHb     = "cplab/hb/maint-m1"                   # heartbeat de la Tab5 Maintenance (toutes les 10 s)
 $topicTest   = "cplab/demo/acl-check"                # topic hors droits, sans effet sur les tablettes
 # ----------------------------------------------------------------------
 
-$sub = "$PSScriptRoot\outils\mosquitto_sub.exe"
-$pub = "$PSScriptRoot\outils\mosquitto_pub.exe"
+$sub = Join-Path $MosquittoDir "mosquitto_sub.exe"
+$pub = Join-Path $MosquittoDir "mosquitto_pub.exe"
 
 function Titre($t) {
     Write-Host ""

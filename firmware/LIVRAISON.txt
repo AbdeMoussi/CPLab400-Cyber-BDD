@@ -4,5 +4,5 @@ Partie firmware des deux terminaux : Production (Hall) et Maintenance (vibration
 Commencer par README_FR.md.
 Configurer les deux secrets.h (Wi-Fi, MQTT, PIN technicien, PIN administrateur), choisir M5Tab5 avec le profil de partition contenant spiffs, puis compiler et téléverser chaque sketch.
 La microSD n'est pas requise : les journaux utilisent LittleFS sur la Flash interne.
-La synchronisation automatique côté TAB5 est livrée ; le flow récepteur/ACK Node-RED doit être raccordé selon DOCUMENTATION/CONTRAT_SYNCHRONISATION_MQTT.md.
+Le flow récepteur/ACK est livré dans ../nodered/flows.json. Voir DOCUMENTATION/CONTRAT_SYNCHRONISATION_MQTT.md.
 Compilation et essais sur les appareils physiques non réalisés dans cet environnement : suivre DOCUMENTATION/PROTOCOLE_TEST.md.

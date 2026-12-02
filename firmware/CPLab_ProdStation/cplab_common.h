@@ -319,15 +319,11 @@ void begin(const String& id, const String& role, const String& group, const Stri
   loadBrokerHost();
 
 #if USE_TLS
-  #ifdef ROOT_CA_CERT
-  if (strlen(ROOT_CA_CERT) > 50 && strstr(ROOT_CA_CERT, "BEGIN CERTIFICATE")) {
-    net.setCACert(ROOT_CA_CERT);
-  } else {
-    net.setInsecure();
-  }
-  #else
-  net.setInsecure();
+  #ifndef ROOT_CA_CERT
+  #define ROOT_CA_CERT ""
   #endif
+  static_assert(sizeof(ROOT_CA_CERT) > 50, "Configurez ROOT_CA_CERT dans secrets.h");
+  net.setCACert(ROOT_CA_CERT);
 #endif
 
   strcpy(activeBrokerHost, brokerHost);

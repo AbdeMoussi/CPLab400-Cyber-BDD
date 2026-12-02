@@ -50,7 +50,7 @@ if not exist "%PAGE%" (
     echo  [!] Page introuvable : %PAGE%
 ) else (
     echo  [3/3] Supervision : web\supervision-historique\index.html
-    echo        broker ws://localhost:9001 ^(ou wss://localhost:9443^), API https://localhost:1880/api/festo/historique
+    echo        broker wss://localhost:9443, API https://localhost:1880/api/festo/historique
 )
 
 echo.
@@ -68,7 +68,7 @@ if exist "%PAGE%" start "" "%PAGE%"
 
 :fin
 echo.
-echo  Tout est lance. Les 3 services tournent dans leurs propres fenetres.
+echo  Mosquitto et Node-RED tournent dans leurs propres fenetres.
 echo  Pour tout arreter : Arreter_CPLab.bat
 echo.
 endlocal

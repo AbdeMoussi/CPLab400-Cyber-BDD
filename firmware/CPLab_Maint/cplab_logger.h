@@ -92,12 +92,12 @@ inline String hmacSha256(const String& key, const String& data) {
   return out;
 }
 
-inline String getHmacKey() {
-#ifdef LOG_HMAC_KEY
-  if (strlen(LOG_HMAC_KEY) > 0) return String(LOG_HMAC_KEY);
+#ifndef LOG_HMAC_KEY
+#define LOG_HMAC_KEY ""
 #endif
-  return String("CPLab-Log-Key-") + deviceId;
-}
+static_assert(sizeof(LOG_HMAC_KEY) > 1, "Configurez LOG_HMAC_KEY dans secrets.h");
+
+inline String getHmacKey() { return String(LOG_HMAC_KEY); }
 
 inline String timestampUtc() {
   time_t now = time(nullptr);
@@ -313,7 +313,8 @@ inline bool event(const String& eventName,
   d["hmac"] = hmacText;
   String json; serializeJson(d, json);
   bool critical = eventName != "VIBRATION_SAMPLE" && eventName != "SIMULATION_SAMPLE";
-  bool queueOk = (eventName == "SYNC_ACK") ? true : appendQueue(json, critical);
+  bool syncDiagnostic = eventName == "SYNC_ACK" || eventName == "SYNC_DLQ";
+  bool queueOk = syncDiagnostic || appendQueue(json, critical);
 
   addRecent(ts.substring(ts.length() >= 8 ? ts.length() - 8 : 0) + " " + eventName + " " + stateName);
   return historyOk && queueOk;
@@ -388,14 +389,24 @@ inline bool resendPending(String& id, String& json) {
     }
     line.trim();
 
+    bool stored = false;
     if (line.length()) {
       ensureTrailingNewline(dlqPath);
       File dlq = LittleFS.open(dlqPath, FILE_APPEND);
       if (dlq) {
-        dlq.println(line);
+        stored = dlq.println(line) == line.length() + 2;
         dlq.flush();
         dlq.close();
       }
+    }
+
+    if (!stored) {
+      // Garder l'entree dans la file si la quarantaine n'a pas pu etre ecrite.
+      inFlightRetries = MAX_SYNC_RETRIES;
+      lastSendMs = millis();
+      id = inFlightId;
+      json = line;
+      return line.length() > 0;
     }
 
     event("SYNC_DLQ", "RETRY_EXCEEDED", inFlightRetries, 0, 0, inFlightId);

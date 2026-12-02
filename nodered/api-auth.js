@@ -21,7 +21,7 @@ function loadUsers() {
 }
 
 function verify(users, username, password) {
-    const u = users[username];
+    const u = Object.hasOwn(users, username) ? users[username] : null;
     // Hash factice si l'utilisateur est inconnu : même durée de calcul dans les deux cas.
     const salt = Buffer.from(u ? u.salt : "00".repeat(16), "hex");
     const expected = Buffer.from(u ? u.hash : "00".repeat(64), "hex");
@@ -44,7 +44,7 @@ function reject(req, res, status, message) {
 }
 
 function middleware(req, res, next) {
-    if (!req.path.startsWith(PROTECTED_PREFIX)) return next();
+    if (!req.path.toLowerCase().startsWith(PROTECTED_PREFIX)) return next();
 
     const ip = req.ip;
     const f = failures.get(ip);

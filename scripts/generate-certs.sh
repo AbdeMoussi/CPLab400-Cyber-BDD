@@ -11,12 +11,19 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../broker/certs"
 [ -f server.ext ] || { echo "Creez d'abord broker/certs/server.ext (voir server.ext.example)"; exit 1; }
 
-# 1. Autorite de certification (10 ans)
-openssl genrsa -out ca.key 4096
-openssl req -x509 -new -key ca.key -sha256 -days 3650 -subj "/CN=CPLab Local CA" -out ca.crt
+# 1. Conserver la CA deja installee sur les tablettes et les PC.
+if [[ ! -e ca.key && ! -e ca.crt ]]; then
+    openssl genrsa -out ca.key 4096
+    openssl req -x509 -new -key ca.key -sha256 -days 3650 -subj "/CN=CPLab Local CA" -out ca.crt
+elif [[ ! -f ca.key || ! -f ca.crt ]]; then
+    echo 'CA incomplete : restaurez ca.key et ca.crt avant de continuer.' >&2
+    exit 1
+fi
 
 # 2. Certificat serveur signe par la CA (~27 mois, limite acceptee par les navigateurs)
-openssl genrsa -out server.key 2048
+if [[ ! -f server.key ]]; then
+    openssl genrsa -out server.key 2048
+fi
 openssl req -new -key server.key -subj "/CN=${CERT_CN:-$(hostname)}" -out server.csr
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
         -days 825 -sha256 -extfile server.ext -out server.crt
