@@ -47,7 +47,7 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 | [`web/supervision-historique/`](web/supervision-historique) | Supervision avec l'onglet **Historique SQL** (réservé au rôle admin) : graphiques, tableau, export CSV. |
 | [`scripts/`](scripts) | `generate-certs.sh` (CA + certificat serveur), `create-mqtt-users.ps1` (comptes Mosquitto), **`Lancer_CPLab.bat` / `Arreter_CPLab.bat`** (démarre ou arrête Mosquitto, Node-RED et le site HTTPS en un double-clic). |
 | [`docs/wireshark-origine/`](docs/wireshark-origine) | Captures du projet d'origine (invethic) : MQTT en clair, CONNECT et PUBLISH lisibles. |
-| [`docs/wireshark-securise/`](docs/wireshark-securise) | Nos captures après sécurisation (wss/TLS, connexion refusée, ACL, API HTTPS), à comparer avec les captures d'origine. |
+| [`docs/wireshark-securise/`](docs/wireshark-securise) | Nos captures du 02/12/2026 : avant/après 1883 → 8883, trafic réel des 2 Tab5 en MQTTS, API en HTTPS (`.pcapng` + images). |
 
 ## Ce que nous avons ajouté
 
@@ -111,7 +111,11 @@ Importez ensuite `broker/certs/ca.crt` dans les **Autorités de certification ra
 1. Installez Mosquitto (https://mosquitto.org/download/).
 2. Créez les comptes : `.\scripts\create-mqtt-users.ps1` (PowerShell) → génère `broker/passwd`.
 3. Copiez `broker/mosquitto.conf`, `broker/acl` et `broker/passwd` dans `C:\Program Files\mosquitto\`, vérifiez les chemins `cafile/certfile/keyfile`, puis redémarrez le service **Mosquitto Broker** (ou en test : `mosquitto -c mosquitto.conf -v`).
-4. Ouvrez les ports **8883, 9001, 9443** (et 1880, 8443 ; 1883 seulement si un client distant en a besoin) dans le pare-feu Windows du serveur.
+4. Ouvrez les ports dans le pare-feu Windows du serveur. Ouvrez PowerShell **en administrateur** et lancez :
+   ```powershell
+   netsh advfirewall firewall add rule name="CPLab - MQTT et supervision" dir=in action=allow protocol=TCP localport=1883,8883,9001,9443,1880,8443 profile=any
+   ```
+   C'est indispensable : sur un réseau classé « Public » (partage de connexion d'un téléphone), la règle par programme créée par Windows pour `mosquitto.exe` ne suffisait pas. Les Tab5 envoyaient leurs demandes de connexion sans jamais recevoir de réponse (vérifié avec Wireshark).
 
 Test rapide :
 
@@ -183,11 +187,17 @@ Identiques au projet d'origine (voir le [README d'origine](https://github.com/in
 ## Limites connues / pistes
 
 - Le listener **1883 reste anonyme et en clair** pour Node-RED, qui tourne en local sur le serveur. À durcir avec `listener 1883 127.0.0.1` ou avec un compte dédié (`nodered-supervisor` dans `firmware/SECURITE_MQTT/acl.example`).
-- Le firmware v2.1 n'a pas encore été validé sur les deux Tab5 physiques : compilation et recette à faire avec `firmware/DOCUMENTATION/PROTOCOLE_TEST.md`.
+- Firmware 2.2.0 validé en MQTTS sur les deux Tab5 le 02/12/2026 (voir `docs/wireshark-securise`). La recette complète reste à finir avec `firmware/DOCUMENTATION/PROTOCOLE_TEST.md`.
 - La signature HMAC des événements `cplab/sync/…` n'est pas encore vérifiée côté Node-RED : elle est seulement stockée dans le `.ndjson`.
 - Les Tab5 utilisent encore le compte partagé `cplab`. L'ACL d'exemple prévoit un compte par tablette (`tab5-prod-st1`, `tab5-maint-m1`).
 - `/api/festo/historique` n'a qu'un compte (`admin`) ; l'auth Basic n'est sûre qu'en HTTPS (d'où `requireHttps`).
 - La base n'a pas de purge automatique (requête fournie dans `database/requetes_utiles.sql`).
+
+## Dépannage : les Tab5 ont le Wi-Fi mais pas MQTT
+
+1. **IP du broker :** un partage de connexion change de plage d'adresses à chaque activation. L'IP saisie sur la tablette (écran IP, PIN admin) passe avant `BROKER_HOST` : reflasher ne suffit pas.
+2. **Certificat :** l'IP du serveur doit figurer dans le `subjectAltName` de `server.crt`. Sinon, régénérez-le avec la même CA : rien ne change côté tablettes.
+3. **Pare-feu :** lancez `tshark -i <Wi-Fi> -f "tcp port 8883"`. Si les SYN des tablettes arrivent sans réponse du PC, c'est le pare-feu : ajoutez la règle de l'étape 2.4.
 
 ## Secrets (non versionnés)
 
