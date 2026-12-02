@@ -35,6 +35,8 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 - **Serveur** : héberge Mosquitto et Node-RED (et la base SQLite). C'est la seule machine à laquelle les Tab5 se connectent (`BROKER_HOST` = IP du serveur).
 - **PC de supervision** : machine séparée, simple navigateur. Il ouvre la supervision web (connectée au broker en `wss://<ip-serveur>:9443`), lit l'historique via l'API Node-RED, et peut ouvrir directement la page Node-RED `https://<ip-serveur>:1880/dashboard`.
 
+**Pour tout reconstruire depuis zéro, suivez le guide [Refaire le TP de A à Z](#refaire-le-tp-de-a-à-z).**
+
 ## Contenu du dépôt
 
 | Dossier | Contenu |
@@ -87,89 +89,283 @@ CREATE TABLE mesures (
 );
 ```
 
-## Installation
+## Refaire le TP de A à Z
 
-Deux machines : le **serveur** (étapes 1 à 3) et le **PC de supervision** (étape 4). Les Tab5 sont flashées à l'étape 5.
+Ce guide part d'un PC vierge et va jusqu'à la démonstration. Faites les étapes dans l'ordre : chacune se termine par une vérification. Ne passez pas à la suivante tant que celle-ci ne donne pas le résultat attendu.
 
-Versions utilisées : Windows 11, **Mosquitto 2.1.2**, **Node.js 24**, **Node-RED 5.0.7**, OpenSSL (fourni avec Git for Windows), Arduino IDE 2.
+| Étape | Où | Résultat |
+|---|---|---|
+| [0. Matériel et logiciels](#0-matériel-et-logiciels) | — | tout est installé |
+| [1. Récupérer le dépôt](#1-récupérer-le-dépôt) | serveur | `D:\CPLab400-Cyber-BDD` |
+| [2. Réseau et IP du serveur](#2-réseau-et-ip-du-serveur) | serveur | IP du serveur notée |
+| [3. Certificats TLS](#3-certificats-tls) | serveur | CA + certificat serveur |
+| [4. Mosquitto](#4-mosquitto) | serveur | broker sur 1883, 8883, 9001, 9443 |
+| [5. Pare-feu Windows](#5-pare-feu-windows) | serveur | ports joignables depuis le Wi-Fi |
+| [6. Node-RED](#6-node-red) | serveur | Node-RED en HTTPS, flows chargés |
+| [7. Base de données SQLite](#7-base-de-données-sqlite) | serveur | table `mesures` + API protégée |
+| [8. Firmware des Tab5](#8-firmware-des-tab5) | PC avec Arduino IDE | 2 Tab5 en MQTTS |
+| [9. PC de supervision](#9-pc-de-supervision) | PC de supervision | page web connectée |
+| [10. Recette : vérifier la sécurité](#10-recette--vérifier-la-sécurité) | les deux | chaque protection prouvée |
+| [11. Chaque séance / jour de la démo](#11-chaque-séance--jour-de-la-démo) | serveur | tout relancé en 2 minutes |
 
-Sur le serveur, clonez le dépôt dans `D:\CPLab400-Cyber-BDD` (sinon adaptez les chemins dans `broker/mosquitto.conf`).
+### 0. Matériel et logiciels
 
-### 1. Certificats TLS (serveur)
+**Matériel**
+
+- 2 **M5Stack Tab5** et leurs câbles USB-C : une pour la production (`CPLab_ProdStation`, capteur à effet Hall), une pour la maintenance (`CPLab_Maint`, capteur de vibration). Le câblage est décrit dans [`firmware/DOCUMENTATION/CABLAGE_CAPTEURS.md`](firmware/DOCUMENTATION/CABLAGE_CAPTEURS.md).
+- 1 **PC serveur** sous Windows 10/11 : il héberge Mosquitto, Node-RED et la base.
+- 1 **PC de supervision** avec un navigateur. Pour un premier essai, le serveur peut jouer les deux rôles.
+- 1 **réseau Wi-Fi 2,4 GHz** commun aux Tab5 et au serveur. Nous avons utilisé le partage de connexion d'un téléphone.
+
+**Logiciels (sur le serveur)**
+
+| Logiciel | Version testée | Sert à |
+|---|---|---|
+| [Git for Windows](https://git-scm.com/download/win) | 2.x | cloner le dépôt ; fournit **Git Bash** et **OpenSSL** |
+| [Mosquitto](https://mosquitto.org/download/) | 2.1.2 (64 bits), dans `C:\Program Files\mosquitto` | broker MQTT |
+| [Node.js](https://nodejs.org/) | 24 LTS | Node-RED |
+| Node-RED | 5.0.7 (installé à l'étape 6) | flows, datalogger, API |
+| [Arduino IDE](https://www.arduino.cc/en/software) | 2.x | flasher les Tab5 (peut être sur un autre PC) |
+| [Python](https://www.python.org/downloads/) | 3.10 ou plus | vérifier les journaux signés des Tab5 |
+| [Wireshark](https://www.wireshark.org/download.html) | 4.x (facultatif) | captures avant/après chiffrement |
+| [DB Browser for SQLite](https://sqlitebrowser.org/) ou `sqlite3` | facultatif | ouvrir la base |
+
+### 1. Récupérer le dépôt
+
+```powershell
+git clone https://github.com/AbdeMoussi/CPLab400-Cyber-BDD.git D:\CPLab400-Cyber-BDD
+cd D:\CPLab400-Cyber-BDD
+```
+
+Le dépôt est privé : il faut avoir été invité. Si vous le clonez ailleurs que dans `D:\CPLab400-Cyber-BDD`, remplacez ce chemin dans les 6 lignes `cafile` / `certfile` / `keyfile` de [`broker/mosquitto.conf`](broker/mosquitto.conf).
+
+### 2. Réseau et IP du serveur
+
+1. Connectez le serveur au Wi-Fi qui sera utilisé par les Tab5.
+2. Dans PowerShell : `ipconfig`. Notez l'**adresse IPv4** de la carte Wi-Fi, par exemple `10.75.244.65`. Dans la suite, on l'appelle **`<IP-serveur>`**.
+3. Notez aussi le nom du PC (`hostname`).
+
+Cette IP apparaît dans le certificat (étape 3), dans le firmware (étape 8) et dans la page de supervision (étape 9). Un partage de connexion de téléphone change de plage d'adresses à chaque activation : vérifiez-la au début de chaque séance (étape 11).
+
+### 3. Certificats TLS
+
+Dans **Git Bash**, à la racine du dépôt :
 
 ```bash
-# Git Bash, à la racine du dépôt
 cp broker/certs/server.ext.example broker/certs/server.ext
-# éditez server.ext : mettez le nom du serveur et son IP dans subjectAltName
+notepad broker/certs/server.ext
+```
+
+Dans `server.ext`, mettez votre nom de PC et l'IP du serveur dans `subjectAltName`. Vous pouvez ajouter plusieurs IP (par exemple celles des différents partages de connexion) :
+
+```
+subjectAltName=DNS:localhost,DNS:<NOM-DU-PC>,IP:127.0.0.1,IP:<IP-serveur>
+```
+
+Puis :
+
+```bash
 bash scripts/generate-certs.sh
 ```
 
-Le script crée `ca.crt`/`ca.key`, `server.crt`/`server.key` dans `broker/certs/` et copie le certificat dans `%USERPROFILE%\.node-red\certs\` (`cert.pem`, `privkey.pem`) pour Node-RED.
-Importez ensuite `broker/certs/ca.crt` dans les **Autorités de certification racines de confiance** (`certmgr.msc`) du PC de supervision, sinon le navigateur refusera le `wss://`.
+Le script crée dans `broker/certs/` :
 
-### 2. Mosquitto (serveur)
+- `ca.crt` / `ca.key` : l'autorité de certification « CPLab Local CA ». **`ca.key` ne doit jamais sortir du serveur.**
+- `server.crt` / `server.key` : le certificat du broker et de Node-RED, signé par cette CA.
 
-1. Installez Mosquitto (https://mosquitto.org/download/).
-2. Créez les comptes : `.\scripts\create-mqtt-users.ps1` (PowerShell) → génère `broker/passwd`.
-3. Copiez `broker/mosquitto.conf`, `broker/acl` et `broker/passwd` dans `C:\Program Files\mosquitto\`, vérifiez les chemins `cafile/certfile/keyfile`, puis redémarrez le service **Mosquitto Broker** (ou en test : `mosquitto -c mosquitto.conf -v`).
-4. Ouvrez les ports dans le pare-feu Windows du serveur. Ouvrez PowerShell **en administrateur** et lancez :
+Il copie aussi le certificat dans `%USERPROFILE%\.node-red\certs\` (`cert.pem`, `privkey.pem`), où Node-RED le lit.
+
+**Vérification :** la dernière ligne affichée liste `subjectAltName` avec votre IP.
+
+> ⚠️ Ne relancez **pas** `generate-certs.sh` une fois les Tab5 flashées : il crée une **nouvelle CA**, et les tablettes, qui ont l'ancienne CA dans `secrets.h`, refuseraient le broker. Pour ajouter une IP plus tard, re-signez seulement le certificat serveur (voir l'étape 11).
+
+### 4. Mosquitto
+
+1. Installez Mosquitto dans `C:\Program Files\mosquitto` (chemin par défaut).
+2. L'installeur crée un **service Windows** « Mosquitto Broker » qui démarre avec une configuration vide. Arrêtez-le et passez-le en manuel, dans PowerShell **administrateur** :
    ```powershell
-   netsh advfirewall firewall add rule name="CPLab - MQTT et supervision" dir=in action=allow protocol=TCP localport=1883,8883,9001,9443,1880,8443 profile=any
+   Stop-Service mosquitto
+   Set-Service mosquitto -StartupType Manual
    ```
-   C'est indispensable : sur un réseau classé « Public » (partage de connexion d'un téléphone), la règle par programme créée par Windows pour `mosquitto.exe` ne suffisait pas. Les Tab5 envoyaient leurs demandes de connexion sans jamais recevoir de réponse (vérifié avec Wireshark).
+   Le lanceur `Lancer_CPLab.bat` refuse de démarrer tant que ce service tourne.
+3. Créez les comptes MQTT (PowerShell, à la racine du dépôt) :
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\create-mqtt-users.ps1
+   ```
+   Le script demande un mot de passe pour chacun des 3 comptes et écrit leurs hash dans `broker/passwd`. Notez ces mots de passe dans un gestionnaire, pas dans le dépôt.
 
-Test rapide :
+   | Compte | Utilisé par | Droits (fichier [`broker/acl`](broker/acl)) |
+   |---|---|---|
+   | `admin` | supervision (profil admin) et API historique | lecture et écriture sur `cplab/#` |
+   | `cplab` | les deux Tab5 | lecture et écriture sur `cplab/#` |
+   | `maintenance` | supervision (profil maintenance), démo ACL | lecture `cplab/#` ; écriture seulement sur `cplab/maint/+/ack` et `cplab/maint/+/plan/set` |
+
+4. Premier démarrage, à la main, pour voir les erreurs :
+   ```powershell
+   cd D:\CPLab400-Cyber-BDD\broker
+   & "C:\Program Files\mosquitto\mosquitto.exe" -c mosquitto.conf -v
+   ```
+
+**Vérification :** la console affiche `Opening ipv4 listen socket on port 1883`, puis la même chose pour `8883`, `9001` et `9443`, sans erreur. Une erreur `Unable to load ... .crt` signale un mauvais chemin dans `mosquitto.conf`. Dans une deuxième fenêtre :
 
 ```powershell
-mosquitto_sub -h localhost -p 1883 -t "cplab/#" -v
+& "C:\Program Files\mosquitto\mosquitto_sub.exe" -h localhost -p 1883 -t "cplab/#" -v
 ```
 
-### 3. Node-RED (serveur)
+La commande doit rester en attente, sans erreur. Laissez Mosquitto tourner pour la suite.
+
+### 5. Pare-feu Windows
+
+Dans PowerShell **administrateur** :
 
 ```powershell
-npm install -g --unsafe-perm node-red
-cd $env:USERPROFILE\.node-red          # créé au premier lancement de node-red
-# copier dans ce dossier : flows.json, settings.js, api-auth.js, set-api-password.js, package.json
-npm install                              # @flowfuse/node-red-dashboard, node-red-node-sqlite, node-red-dashboard
-node set-api-password.js admin           # même mot de passe que le compte MQTT admin
-mkdir C:\Festo\Data                      # dossier de la base SQLite et des fichiers de sync
+netsh advfirewall firewall add rule name="CPLab - MQTT et supervision" dir=in action=allow protocol=TCP localport=1883,8883,9001,9443,1880,8443 profile=any
+```
+
+C'est indispensable. Sur un réseau classé « Public » (partage de connexion d'un téléphone), la règle que Windows crée pour `mosquitto.exe` ne suffit pas : les Tab5 envoyaient leurs demandes de connexion sans jamais recevoir de réponse. Nous l'avons vérifié avec Wireshark.
+
+### 6. Node-RED
+
+Dans PowerShell, à la racine du dépôt :
+
+```powershell
+npm install -g --unsafe-perm node-red@5.0.7
+$NR = "$env:USERPROFILE\.node-red"
+New-Item -ItemType Directory -Force $NR, C:\Festo\Data\cplab_sync | Out-Null
+Copy-Item nodered\flows.json, nodered\settings.js, nodered\api-auth.js, nodered\set-api-password.js, nodered\package.json $NR
+cd $NR
+npm install                      # @flowfuse/node-red-dashboard, node-red-dashboard, node-red-node-sqlite
+node set-api-password.js admin   # mot de passe de l'API : le même que le compte MQTT admin
 node-red
 ```
 
-- Sur le serveur — éditeur : `https://localhost:1880` — Dashboard : `https://localhost:1880/dashboard`
-- Dans le flow **Datalogger Festo**, cliquez sur l'inject **« Créer table mesures »** une fois (ou `sqlite3 C:\Festo\Data\Festo.db < database/schema.sql`).
-- Le chemin des fichiers de sync est la variable d'environnement `CPLAB_SYNC_DIR` de l'onglet **CPLab Sync** (`C:/Festo/Data/cplab_sync` par défaut).
-- Test de l'API : `curl -k -u admin https://localhost:1880/api/festo/historique?limit=5`
+- `settings.js` active le **HTTPS** avec les certificats de l'étape 3 (`%USERPROFILE%\.node-red\certs\`) et branche `api-auth.js` devant les routes HTTP.
+- `set-api-password.js` n'enregistre que le hash scrypt du mot de passe, dans `api-users.json`.
+- `C:\Festo\Data` reçoit la base SQLite ; `C:\Festo\Data\cplab_sync` reçoit les événements synchronisés des Tab5 (variable `CPLAB_SYNC_DIR` de l'onglet **CPLab Sync**).
 
-### 4. PC de supervision
+**Vérification :**
 
-Copiez le dossier `web/` et `broker/certs/ca.crt` sur le PC de supervision, puis importez `ca.crt` (voir l'étape 1).
+- `https://localhost:1880` ouvre l'éditeur (acceptez l'alerte de certificat si la CA n'est pas importée).
+- Les onglets sont : CPLab Production, CPLab Maintenance, CPLab Supervision, CPLab Simulator, CPLab Sync, Datalogger Festo, APi Historique SQL.
+- Les nœuds MQTT affichent **« connected »** en vert : Node-RED est relié à Mosquitto sur `127.0.0.1:1883`.
+- `https://localhost:1880/dashboard` ouvre le dashboard.
 
-**Page principale : `web/supervision-historique/index.html`** (c'est `supervision_festo_historique_admin` du projet). Ouvrez-la par **double-clic** (`file://`) : c'est la seule origine acceptée par l'API historique (CORS `null` dans `api-auth.js`).
+### 7. Base de données SQLite
 
-1. Ouvrez d'abord `https://<ip-serveur>:1880/dashboard` et acceptez le certificat de Node-RED. Sans ça, l'onglet Historique SQL ne peut pas joindre l'API.
-2. Dans la page, broker `ws://<ip-serveur>:9001` (ou `wss://<ip-serveur>:9443` si `ca.crt` est importé), puis un compte `admin`, `cplab` ou `maintenance`.
-3. Avec `admin`, l'onglet **Historique SQL** utilise l'adresse `https://<ip-serveur>:1880/api/festo/historique`.
+1. Dans l'onglet **Datalogger Festo**, cliquez sur le bouton de l'inject **« Créer table mesures »**, puis sur **« Vérifier Table »**.
+   Sans Node-RED, la commande équivalente est : `sqlite3 C:\Festo\Data\Festo.db < database\schema.sql`.
+2. Pour avoir des données sans les tablettes : onglet **CPLab Simulator** → « Start simulation ».
+
+**Vérification :**
+
+```powershell
+sqlite3 C:\Festo\Data\Festo.db "SELECT COUNT(*) FROM mesures;"     # augmente quand des messages arrivent
+curl.exe -k "https://localhost:1880/api/festo/historique?limit=5"           # sans compte : 401
+curl.exe -k -u admin "https://localhost:1880/api/festo/historique?limit=5"  # avec compte : JSON des 5 dernières mesures
+```
+
+Sous PowerShell, écrivez bien `curl.exe` : `curl` seul est un alias d'une autre commande. D'autres requêtes utiles sont dans [`database/requetes_utiles.sql`](database/requetes_utiles.sql).
+
+### 8. Firmware des Tab5
+
+Le détail du firmware est dans [`firmware/README_FR.md`](firmware/README_FR.md).
+
+**Préparer Arduino IDE (une seule fois)**
+
+1. *Fichier → Préférences → URL de gestionnaire de cartes supplémentaires* : `https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json`
+2. *Gestionnaire de cartes* : installez **M5Stack** (version 3.2.2 ou plus).
+3. *Gestionnaire de bibliothèques* : **M5Unified** (≥ 0.2.23), **M5GFX** (≥ 0.2.30), **PubSubClient**, **ArduinoJson** (7.x).
+
+**Pour chaque tablette** (`firmware/CPLab_ProdStation` puis `firmware/CPLab_Maint`) :
+
+1. Ouvrez le `.ino` du dossier.
+2. Copiez `secrets.example.h` en **`secrets.h`**, dans le même dossier. Ce fichier est exclu de Git. Remplissez-le :
+
+   | Constante | Valeur |
+   |---|---|
+   | `WIFI_SSID`, `WIFI_PASS` | le Wi-Fi de l'étape 2 |
+   | `MQTT_USER`, `MQTT_PASS` | **`cplab`** et son mot de passe. Le fichier d'exemple propose `tab5-prod-st1` / `tab5-maint-m1` : ces comptes n'existent que si vous les ajoutez dans `passwd` et `acl` |
+   | `TECH_PIN`, `ADMIN_PIN` | deux codes différents, de 4 à 8 chiffres |
+   | `LOG_HMAC_KEY` | clé de signature du journal. Changez-la, puis passez la même clé à `verify_logger.py --key` |
+   | `REMOTE_ACTION_TOKEN` | jeton secret pour le reboot à distance |
+   | `ROOT_CA_CERT` | le contenu de **`broker/certs/ca.crt`** (la CA, pas `server.crt`), au format ci-dessous |
+
+   Format attendu pour `ROOT_CA_CERT` : une ligne du PEM par chaîne C. Pour le générer automatiquement, lancez dans Git Bash : `sed 's/.*/"&\\n" \\/' broker/certs/ca.crt`.
+
+   ```c
+   #define ROOT_CA_CERT \
+   "-----BEGIN CERTIFICATE-----\n" \
+   "MIIFFzCCAv+gAwIBAgIU...\n" \
+   "...\n" \
+   "-----END CERTIFICATE-----\n"
+   ```
+
+3. Dans `config.h` : `BROKER_HOST` = `<IP-serveur>` et `USE_TLS 1` (port 8883). Réglez aussi `STATION_NUM` (production) ou `MACHINE_NUM` (maintenance).
+4. *Outils* : carte **M5Tab5**, schéma de partition **avec `spiffs`** (celui par défaut, utilisé pour le journal LittleFS), puis le port COM de la tablette. Téléversez.
+5. Au démarrage, la tablette se connecte au Wi-Fi, puis au broker en MQTTS.
+
+Les fichiers `cplab_common.h`, `cplab_logger.h` et `cplab_security.h` existent en deux exemplaires, un par dossier. Si vous en modifiez un, reportez la modification dans l'autre.
+
+**Vérification (sur le serveur) :**
+
+```powershell
+& "C:\Program Files\mosquitto\mosquitto_sub.exe" -h localhost -p 1883 -t "cplab/status/#" -t "cplab/hb/#" -v
+```
+
+Le résultat attendu est `cplab/status/prod-st1 online`, `cplab/status/maint-m1 online`, puis un heartbeat toutes les 10 s contenant `"tls":true`. Si les tablettes ont le Wi-Fi mais pas MQTT, voir [Dépannage](#dépannage--les-tab5-ont-le-wi-fi-mais-pas-mqtt).
+
+> L'IP du broker se change aussi depuis la tablette (écran IP, PIN admin). Elle est alors mémorisée et **passe avant `BROKER_HOST`** : si l'IP du serveur change, changez-la sur la tablette, il est inutile de reflasher.
+
+`firmware/Test_Capteur_Vibration` est un petit sketch pour tester seul le câblage du capteur de vibration.
+
+### 9. PC de supervision
+
+1. Copiez sur ce PC le dossier `web/` et le fichier `broker/certs/ca.crt` (**jamais `ca.key`**).
+2. Importez `ca.crt` : double-clic → *Installer le certificat* → *Ordinateur local* → *Autorités de certification racines de confiance*. Redémarrez le navigateur.
+3. Ouvrez `https://<IP-serveur>:1880/dashboard`. Il doit s'ouvrir sans alerte. Sans cette étape, l'onglet Historique SQL ne peut pas joindre l'API.
+4. Ouvrez la **page principale `web/supervision-historique/index.html` par double-clic** (`file://`). C'est `supervision_festo_historique_admin`. Le mode `file://` est la seule origine acceptée par l'API (CORS `null` dans `api-auth.js`).
+5. Dans la page, broker `wss://<IP-serveur>:9443` (ou `ws://<IP-serveur>:9001` sans la CA), puis connectez-vous avec un compte MQTT :
+   - `admin` : tous les onglets, dont **Historique SQL** (API `https://<IP-serveur>:1880/api/festo/historique`) ;
+   - `cplab` : vue production ;
+   - `maintenance` : vue maintenance.
+
+**Vérification :** les tablettes apparaissent en ligne, les compteurs bougent, et l'onglet Historique SQL affiche le tableau, les graphiques et l'export CSV.
 
 `web/supervision-https/` est une variante servie en HTTPS (`node serve-https.js`, port 8443) qui impose `wss://`. Elle n'a pas l'onglet Historique SQL.
 
-### 5. Firmware des Tab5 (production et maintenance)
+### 10. Recette : vérifier la sécurité
 
-Le détail complet se trouve dans [`firmware/README_FR.md`](firmware/README_FR.md).
+Chaque ligne prouve une protection. Les résultats que nous avons obtenus le 02/12/2026 sont dans [`docs/wireshark-securise`](docs/wireshark-securise).
 
-1. Arduino IDE → carte **M5Tab5** (core m5stack esp32 3.2.2 ou plus), **profil de partition contenant `spiffs`** (journal LittleFS). Bibliothèques : M5Unified ≥ 0.2.23, M5GFX ≥ 0.2.30, PubSubClient, ArduinoJson 7.
-2. Dans chaque dossier, copiez `secrets.example.h` en **`secrets.h`** (exclu de Git). Remplissez le Wi-Fi, le compte MQTT, `TECH_PIN` / `ADMIN_PIN` (deux codes différents), `LOG_HMAC_KEY` et `REMOTE_ACTION_TOKEN`, puis collez le contenu de `broker/certs/ca.crt` dans `ROOT_CA_CERT`.
-3. Dans `config.h` : `BROKER_HOST` (IP du serveur), `USE_TLS 1` (port 8883), puis le numéro de station ou de machine.
-4. `cplab_common.h`, `cplab_logger.h` et `cplab_security.h` existent en double, un exemplaire par dossier. Si vous en modifiez un, reportez la modification dans l'autre.
-5. `firmware/Test_Capteur_Vibration` : petit sketch pour valider seul le câblage du capteur de vibration.
-6. Pour vérifier un journal récupéré sur une tablette : `python firmware/tools/verify_logger.py <fichier.csv>`.
-   Démo d'inviolabilité : `firmware/exemples_csv/prod-st1_demo_modifie.csv` est un journal volontairement modifié. L'outil le rejette (« HMAC-SHA256 invalide » à la ligne 4), alors que `prod-st1_exemple_hmac.csv` passe.
+| Ce qu'on prouve | Comment | Résultat attendu |
+|---|---|---|
+| Tab5 chiffrées | heartbeat (étape 8) | `"tls":true` |
+| Trafic illisible | Wireshark sur la carte Wi-Fi, filtre `tcp.port == 8883` | seulement `TLSv1.3 Application Data`, aucun topic ni mot de passe. Sur `1883`, à l'inverse, le `CONNECT` montre le compte en clair |
+| Broker authentifié par la CA, client par son compte, droits par l'ACL | [`docs/demo-securite-mqtt`](docs/demo-securite-mqtt) (`Lancer_Demo.bat`, réglez `$broker` en haut du script) | 1 : `CONNACK (0)` ; 1b (autre CA) : `certificate verify failed` ; 2 (sans compte) : `Not authorized` ; 3 (`maintenance` hors ACL) : `PUBACK RC:135` |
+| API protégée | `curl.exe` de l'étape 7 | 401 sans compte, JSON avec. Bloquée 60 s après 5 mauvais mots de passe |
+| Historisation | `SELECT COUNT(*) FROM mesures` | le nombre augmente avec l'activité |
+| Journal inviolable | `python firmware/tools/verify_logger.py firmware/exemples_csv/prod-st1_exemple_hmac.csv` puis `.../prod-st1_demo_modifie.csv` | le premier passe ; le second est rejeté : « HMAC-SHA256 invalide » à la ligne 4 |
+| PIN, blocage, reboot distant refusé, clôture d'alerte | voir [Sécurités mises en place côté TAB5](S%C3%A9curit%C3%A9s%20mises%20en%20place%20c%C3%B4t%C3%A9%20TAB5.md) | faux PIN refusé ; 60 s de blocage après 5 essais ; `SECURITY_ALERT` / `UNAUTH_REBOOT` dans le journal |
+| Continuité hors ligne | arrêtez Mosquitto, faites passer 2 ou 3 pièces devant le capteur Hall, puis relancez Mosquitto | le compteur de la Tab5 avance pendant la coupure ; au retour, les événements arrivent sur `cplab/sync/prod-st1/event`, chacun suivi d'un `sync_ack`, et `pending_sync_bytes` revient à 0. Les lignes sont dans `C:\Festo\Data\cplab_sync\` |
 
-Sans la ligne physique : onglet **CPLab Simulator** de Node-RED → « Start simulation ».
+Le protocole complet est dans [`firmware/DOCUMENTATION/PROTOCOLE_TEST.md`](firmware/DOCUMENTATION/PROTOCOLE_TEST.md).
 
-### Lancement rapide (serveur Windows)
+### 11. Chaque séance / jour de la démo
 
-Après l'installation, `scripts\Lancer_CPLab.bat` démarre Mosquitto (avec `broker\mosquitto.conf`) et Node-RED, chacun dans sa fenêtre. Il ouvre ensuite le dashboard et la page principale `web\supervision-historique\index.html`. Si Mosquitto n'est pas dans `C:\Program Files\mosquitto`, modifiez la variable `MOSQ` en haut du fichier. Le service Windows « mosquitto » doit être arrêté. `scripts\Arreter_CPLab.bat` arrête tout.
+1. Activez le partage de connexion, puis connectez le serveur et les Tab5.
+2. `ipconfig` : l'IP du serveur a-t-elle changé ?
+   - **Non** : passez au point 3.
+   - **Oui** : ajoutez la nouvelle IP dans `broker/certs/server.ext`, puis re-signez **seulement** le certificat serveur avec la même CA (Git Bash, dans `broker/certs`) :
+     ```bash
+     export MSYS_NO_PATHCONV=1
+     openssl req -new -key server.key -subj "/CN=$(hostname)" -out server.csr
+     openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 -sha256 -extfile server.ext -out server.crt
+     cp server.crt ~/.node-red/certs/cert.pem && rm server.csr
+     ```
+     Rien ne change pour les tablettes, qui gardent la même CA. Sur chaque Tab5, saisissez la nouvelle IP dans l'écran IP (PIN admin).
+3. Double-cliquez sur **`scripts\Lancer_CPLab.bat`**. Il démarre Mosquitto (avec `broker\mosquitto.conf`) et Node-RED dans leurs fenêtres, affiche les IP du PC, puis ouvre le dashboard et la page principale. Si Mosquitto n'est pas dans `C:\Program Files\mosquitto`, modifiez la variable `MOSQ` en haut du fichier.
+4. Vérifiez que les deux tablettes sont « online » (étape 8).
+5. En fin de séance : **`scripts\Arreter_CPLab.bat`**.
 
 ## Topics MQTT
 
@@ -194,7 +390,7 @@ Identiques au projet d'origine (voir le [README d'origine](https://github.com/in
 
 1. **IP du broker :** un partage de connexion change de plage d'adresses à chaque activation. L'IP saisie sur la tablette (écran IP, PIN admin) passe avant `BROKER_HOST` : reflasher ne suffit pas.
 2. **Certificat :** l'IP du serveur doit figurer dans le `subjectAltName` de `server.crt`. Sinon, régénérez-le avec la même CA : rien ne change côté tablettes.
-3. **Pare-feu :** lancez `tshark -i <Wi-Fi> -f "tcp port 8883"`. Si les SYN des tablettes arrivent sans réponse du PC, c'est le pare-feu : ajoutez la règle de l'étape 2.4.
+3. **Pare-feu :** lancez `tshark -i <Wi-Fi> -f "tcp port 8883"`. Si les SYN des tablettes arrivent sans réponse du PC, c'est le pare-feu : ajoutez la règle de l'[étape 5](#5-pare-feu-windows).
 
 ## Secrets (non versionnés)
 
