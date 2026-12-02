@@ -6,6 +6,8 @@
 #   cp broker/certs/server.ext.example broker/certs/server.ext   # puis mettre VOTRE nom de PC / IP
 #   bash scripts/generate-certs.sh
 set -euo pipefail
+# Git Bash convertit "/CN=..." en chemin Windows : on desactive cette conversion
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../broker/certs"
 [ -f server.ext ] || { echo "Creez d'abord broker/certs/server.ext (voir server.ext.example)"; exit 1; }
 
