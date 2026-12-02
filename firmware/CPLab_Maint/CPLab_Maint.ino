@@ -54,8 +54,13 @@ float activity = 0, ratio = 0, cv = 0;
 float hist[60] = {0}; int histI = 0;
 float thOff = TH_OFF_DEFAULT, thHigh = TH_HIGH_DEFAULT;
 
-int simMode = 0; uint32_t simUntil = 0;           // 1 = fault, 2 = stop
+int simMode = 0; uint32_t simUntil = 0;           // 1 = panne simulee, 2 = arret simule
 int learnLeft = 0; float learnBuf[10];
+bool alertPending = false, alertAcknowledged = false, alertConditionActive = false;
+bool alertSimulated = false;
+uint32_t sensorReadyAt = 0;
+bool adminOpen = false, journalOpen = false, thresholdOpen = false;
+float draftThOff = TH_OFF_DEFAULT, draftThHigh = TH_HIGH_DEFAULT;
 
 // stats from Node-RED
 int bDay = -1, bWeek = -1;
@@ -77,13 +82,43 @@ void publishState() {
   d["since_s"] = (millis() - sinceMs) / 1000;
   d["abn_boot"] = abnBoot;
   d["sim"] = simMode != 0;
+  d["alert_pending"] = alertPending;
+  d["alert_acknowledged"] = alertAcknowledged;
+  d["alert_simulated"] = alertSimulated;
+  d["demo_mode"] = simMode != 0;
   cp::publishJson("maint/" + KEY + "/state", d, true);
   lastPub = millis();
 }
 
 void setState(State s, const String& why) {
+  State oldState = state;
   state = s; reason = why; sinceMs = millis();
-  if (s == S_ABN) { abnBoot++; M5.Speaker.tone(2600, 300); }
+  if (learnLeft > 0 && s != S_RUN) {
+    learnLeft = 0;
+    cplog::event("LEARNING_ABORTED", "STATE_CHANGED", activity, thOff, thHigh,
+                 "learning_stopped_because_machine_left_run_state");
+  }
+  if (s == S_ABN && oldState != S_ABN) {
+    if (!simMode) abnBoot++;
+    alertConditionActive = true;
+    if (!alertPending) {
+      alertPending = true; alertAcknowledged = false; alertSimulated = (simMode != 0);
+      prefs.putBool("alertPend", true); prefs.putBool("alertAck", false);
+      prefs.putBool("alertSim", alertSimulated);
+      cplog::event("ALERT_RAISED", simMode ? "SIMULATION" : "REAL", activity, thOff, thHigh,
+                   simMode ? "source=demo" : "source=sensor");
+    } else {
+      cplog::event("ALERT_REACTIVATED", simMode ? "SIMULATION" : "REAL", activity, thOff, thHigh,
+                   "previous_alert_still_open");
+    }
+    M5.Speaker.tone(2600, 300);
+  } else if (oldState == S_ABN && s != S_ABN) {
+    alertConditionActive = false;
+    cplog::event("ALERT_CONDITION_CLEARED", simMode ? "SIMULATION" : "REAL", activity, thOff, thHigh,
+                 "condition_no_longer_detected;alert_still_requires_closure");
+  }
+  cplog::event("MACHINE_STATE", ST_CODE[s], activity, thOff, thHigh,
+               "from=" + String(ST_CODE[oldState]) + ",reason=" + why + (simMode ? ",source=simulation" : ",source=sensor"));
   publishState();
 }
 
@@ -103,8 +138,14 @@ void evaluate() {                 // called every second
     float tps = e * 1000.0f / n;                                      // transitions per second
     activity = fmaxf(tps, ratio * 100.0f);
   }
-  // training simulation overrides the measure
-  if (simMode && millis() > simUntil) simMode = 0;
+  const float realActivity = activity;
+  // Le mode demo injecte une valeur virtuelle sans modifier l'acquisition physique.
+  if (simMode && millis() > simUntil) {
+    cplog::event("SIMULATION_END", "TIMEOUT", simMode, 0, 0, "automatic_timeout");
+    simMode = 0;
+    publishState();
+    cp::requestRedraw = true;
+  }
   if (simMode == 1) activity = thHigh * (1.4f + random(0, 60) / 100.0f);
   if (simMode == 2) activity = 0;
 
@@ -117,19 +158,36 @@ void evaluate() {                 // called every second
   for (int i = 1; i <= 10; i++) { float d = hist[(histI - i + 60) % 60] - m; v += d * d; }
   cv = m > 0.01f ? sqrtf(v / 10) / m : 0;
 
-  // learning
+  // Apprentissage strict : interrompre des le premier echantillon qui sort
+  // de la plage normale, en cas de simulation ou si l'etat n'est plus RUN.
   if (learnLeft > 0) {
-    learnBuf[10 - learnLeft] = activity;
-    if (--learnLeft == 0) {
+    if (simMode != 0 || state != S_RUN || activity < thOff || activity > thHigh || cv > CV_ABNORMAL) {
+      int remaining = learnLeft;
+      learnLeft = 0;
+      cplog::event("LEARNING_ABORTED", "SAMPLE_OUT_OF_RANGE", activity, thOff, thHigh,
+                   "remaining_samples=" + String(remaining) + ";previous_thresholds_kept");
+      cp::requestRedraw = true;
+    } else {
+      learnBuf[10 - learnLeft] = activity;
+      if (--learnLeft == 0) {
       float mm = 0, sd = 0;
       for (float x : learnBuf) mm += x;
       mm /= 10;
       for (float x : learnBuf) sd += (x - mm) * (x - mm);
       sd = sqrtf(sd / 10);
-      thOff = fmaxf(0.5f, 0.25f * mm);
-      thHigh = fmaxf(mm + 5.0f, 2.0f * mm + 3.0f * sd);
-      prefs.putFloat("thOff", thOff); prefs.putFloat("thHigh", thHigh);
+      float proposedOff = fmaxf(0.5f, 0.25f * mm);
+      float proposedHigh = fmaxf(mm + 5.0f, 2.0f * mm + 3.0f * sd);
+      if (isfinite(proposedOff) && isfinite(proposedHigh) && proposedHigh > proposedOff && proposedHigh <= 10000.0f) {
+        thOff = proposedOff; thHigh = proposedHigh;
+        prefs.putFloat("thOff", thOff); prefs.putFloat("thHigh", thHigh);
+        cplog::event("LEARNING_COMPLETE", "CONFIG", mm, thOff, thHigh,
+                     "10_samples;old_thresholds_replaced;run_state_verified_before_start");
+      } else {
+        cplog::event("LEARNING_REJECTED", "INVALID_RESULT", mm, proposedOff, proposedHigh,
+                     "previous_thresholds_kept");
+      }
       cp::requestRedraw = true;
+      }
     }
   }
 
@@ -139,6 +197,16 @@ void evaluate() {                 // called every second
   else if (activity > thHigh) { cand = S_ABN; why = "Vibrations excessives"; }
   else if (cv > CV_ABNORMAL && m > thOff) { cand = S_ABN; why = "Vibrations irregulieres"; }
   else { cand = S_RUN; why = ""; }
+
+  static uint32_t lastSampleLog = 0;
+  const uint32_t sampleLogPeriod = simMode ? 1000UL : 30000UL;
+  if (millis() - lastSampleLog >= sampleLogPeriod) {
+    lastSampleLog = millis();
+    cplog::event(simMode ? "SIMULATION_SAMPLE" : "VIBRATION_SAMPLE",
+                 ST_CODE[state], activity, realActivity, cv,
+                 "virtual_activity=" + String(activity, 2) + ",real_activity=" + String(realActivity, 2) +
+                 ",th_off=" + String(thOff, 2) + ",th_high=" + String(thHigh, 2));
+  }
 
   if (cand == state) { pendingCnt = 0; return; }
   if (cand != pending) { pending = cand; pendingCnt = 0; }
@@ -164,36 +232,134 @@ void onMsg(const String& t, const String& p) {
 void onSub() { cp::subscribe("maint/" + KEY + "/stats"); publishState(); }
 void onAct(JsonDocument& d) {
   String c = d["cmd"] | "";
-  if (c == "learn") learnLeft = 10;
-  else if (c == "thresholds") {
-    thOff = d["off"] | thOff; thHigh = d["high"] | thHigh;
-    prefs.putFloat("thOff", thOff); prefs.putFloat("thHigh", thHigh);
+  if (c == "learn") {
+    cplog::event("ACTION_REJECTED", "LOCAL_PIN_REQUIRED", 0, 0, 0,
+                 "learning_must_be_started_locally_by_technician");
   }
-  else if (c == "sim_fault") { simMode = 1; simUntil = millis() + (uint32_t)(d["duration"] | 20) * 1000; }
-  else if (c == "sim_stop")  { simMode = 2; simUntil = millis() + (uint32_t)(d["duration"] | 20) * 1000; }
-  else if (c == "sim_end")   simMode = 0;
+  else if (c == "thresholds") {
+    cplog::event("ACTION_REJECTED", "LOCAL_PIN_REQUIRED", 0, 0, 0,
+                 "threshold_changes_must_be_confirmed_locally_by_technician");
+  }
+  else if (c == "sim_fault" || c == "sim_stop" || c == "sim_end") {
+    cplog::event("ACTION_REJECTED", "LOCAL_ADMIN_REQUIRED", 0, 0, 0,
+                 "simulation_is_available_only_from_local_admin_menu");
+  }
+  else cplog::event("UNKNOWN_ACTION", "REJECTED", 0, 0, 0, c);
 }
 
 void acknowledge() {
+  if (!alertPending || alertAcknowledged) {
+    cplog::event("ACTION_REJECTED", "ACK_NOT_AVAILABLE", activity, cv, 0, "no_unacknowledged_alert");
+    return;
+  }
+  alertAcknowledged = true;
+  prefs.putBool("alertAck", true);
+  cplog::event("ALERT_ACK", ST_CODE[state], activity, cv, abnBoot, "operator_took_notice;not_a_repair");
   JsonDocument d;
   d["id"] = KEY; d["by"] = "operateur"; d["state"] = ST_CODE[state];
+  d["alert_pending"] = true; d["acknowledged"] = true;
   cp::publishJson("maint/" + KEY + "/ack", d);
-  if (simMode == 1) simMode = 0;
   M5.Speaker.tone(1600, 80);
+  cp::requestRedraw = true;
+}
+
+void closeAlert() {
+  if (!alertPending) {
+    cplog::event("ACTION_REJECTED", "CLOSE_NO_ALERT", activity, 0, 0, "no_open_alert");
+    return;
+  }
+  if ((int32_t)(millis() - sensorReadyAt) < 0) {
+    cplog::event("ALERT_CLOSE_REJECTED", "SENSOR_STARTUP", 0, 0, 0,
+                 "wait_for_sensor_state_to_stabilize_after_boot");
+    return;
+  }
+  const bool conditionStillPresent = alertConditionActive || state == S_ABN ||
+      activity > thHigh || (cv > CV_ABNORMAL && activity > thOff);
+  if (conditionStillPresent) {
+    cplog::event("ALERT_CLOSE_REJECTED", "CONDITION_ACTIVE", activity, thHigh, 0,
+                 "technician_must_wait_for_condition_clear");
+    M5.Speaker.tone(500, 180);
+    return;
+  }
+  if (!alertAcknowledged) {
+    cplog::event("ALERT_CLOSE_REJECTED", "NOT_ACKNOWLEDGED", activity, 0, 0,
+                 "acknowledge_before_closure");
+    M5.Speaker.tone(500, 180);
+    return;
+  }
+  alertPending = false;
+  alertAcknowledged = false;
+  alertSimulated = false;
+  prefs.putBool("alertPend", false); prefs.putBool("alertAck", false); prefs.putBool("alertSim", false);
+  cplog::event("ALERT_CLOSED", "TECHNICIAN_CLOSED", activity, 0, 0,
+               "condition_clear_and_acknowledged;local_technician");
+  cp::requestRedraw = true;
+}
+
+void startLearning() {
+  if (simMode != 0 || state != S_RUN || activity < thOff || activity > thHigh) {
+    cplog::event("LEARNING_REJECTED", "MACHINE_NOT_KNOWN_NORMAL", activity, thOff, thHigh,
+                 "require_run_state_without_simulation");
+    M5.Speaker.tone(500, 180);
+    return;
+  }
+  learnLeft = 10;
+  cplog::event("LEARNING_START", "TECHNICIAN", 10, thOff, thHigh, "10_seconds_normal_operation_sampling");
+  cp::requestRedraw = true;
+}
+
+void startSimulation(int mode) {
+  if (mode != 1 && mode != 2) return;
+  if (alertPending && !alertSimulated) {
+    cplog::event("SIMULATION_REJECTED", "REAL_ALERT_OPEN", mode, 0, 0,
+                 "close_or_resolve_real_alert_before_demo");
+    M5.Speaker.tone(450, 180);
+    return;
+  }
+  if (simMode) endSimulation();
+  simMode = mode;
+  simUntil = millis() + 20000UL;
+  learnLeft = 0;
+  cplog::event("SIMULATION_START", simMode == 1 ? "FAULT" : "STOP", 20, 0, 0,
+               "local_admin_menu;virtual_measurements_only;20_seconds");
+  publishState();
+  cp::requestRedraw = true;
+}
+
+void endSimulation() {
+  if (!simMode) return;
+  int previous = simMode;
+  simMode = 0;
+  cplog::event("SIMULATION_END", "ADMIN_STOP", previous, 0, 0, "local_admin_menu");
+  publishState();
+  cp::requestRedraw = true;
 }
 
 // ---------------------------------------------------------------- UI -------
-ui::Button bAck   = {20, 612, 295, 88, "Acquitter", ui::BLUE};
-ui::Button bLearn = {335, 612, 295, 88, "Apprendre normal", ui::MUTED};
-ui::Button bFault = {650, 612, 295, 88, "Simuler panne", ui::RED};
-ui::Button bStop  = {965, 612, 295, 88, "Simuler arret", ui::GREY};
+ui::Button bAck     = {20, 612, 190, 88, "Prendre en compte", ui::BLUE};
+ui::Button bLearn   = {220, 612, 190, 88, "Apprentissage", ui::MUTED};
+ui::Button bThreshold = {420, 612, 170, 88, "Seuils", ui::GREY};
+ui::Button bClose   = {600, 612, 190, 88, "Cloturer alerte", ui::GREY};
+ui::Button bJournal = {800, 612, 180, 88, "Journal", ui::GREY};
+ui::Button bAdmin   = {990, 612, 270, 88, "Administration", ui::INK};
+ui::Button bOffMinus = {270, 255, 200, 70, "Bas -0.5", ui::GREY};
+ui::Button bOffPlus  = {510, 255, 200, 70, "Bas +0.5", ui::BLUE};
+ui::Button bHighMinus= {270, 395, 200, 70, "Haut -1", ui::GREY};
+ui::Button bHighPlus = {510, 395, 200, 70, "Haut +1", ui::BLUE};
+ui::Button bThSave   = {350, 535, 250, 65, "Enregistrer", ui::GREEN};
+ui::Button bThCancel = {660, 535, 250, 65, "Annuler", ui::RED};
+ui::Button bSimFault{80, 260, 330, 90, "Simuler panne (20 s)", ui::RED};
+ui::Button bSimStop {475, 260, 330, 90, "Simuler arret (20 s)", ui::AMBER};
+ui::Button bSimEnd  {870, 260, 330, 90, "Terminer simulation", ui::GREY};
+ui::Button bAdminBack{440, 590, 400, 70, "Retour", ui::BLUE};
+ui::Button bJournalBack{440, 630, 400, 60, "Retour", ui::BLUE};
 String sigS, sigG, sigR;
 
 String dur(uint32_t s) {
   char b[32];
   if (s < 3600) snprintf(b, sizeof b, "%u min %02u s", (unsigned)(s / 60), (unsigned)(s % 60));
   else snprintf(b, sizeof b, "%u h %02u min", (unsigned)(s / 3600), (unsigned)((s % 3600) / 60));
-  return b;
+  return String(b);
 }
 
 void drawStatic() {
@@ -201,8 +367,81 @@ void drawStatic() {
   cp::drawHeader("Machine " + String(MACHINE_NUM) + " - " MACHINE_NAME, "Maintenance");
   ui::panel(20, 348, 600, 244, "Niveau vibratoire (60 s)");
   ui::panel(640, 92, 620, 500, "Historique et plan de maintenance");
-  bAck.draw(); bLearn.draw(); bFault.draw(); bStop.draw();
+  bAck.draw(); bLearn.draw(); bThreshold.draw(); bClose.draw(); bJournal.draw(); bAdmin.draw();
   sigS = sigG = sigR = "";
+}
+
+void drawThresholdScreen() {
+  M5.Display.fillScreen(ui::BG);
+  cp::drawHeader("Reglage des seuils", "Technicien - PIN valide");
+  ui::panel(40, 100, 1200, 500, "Seuils de surveillance vibratoire");
+  ui::text("Seuil bas : machine consideree a l'arret en dessous de cette valeur",
+           90, 175, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Seuil bas = " + String(draftThOff, 1), 640, 225,
+           &fonts::FreeSansBold18pt7b, ui::BLUE, ui::PANEL, middle_center);
+  bOffMinus.draw(); bOffPlus.draw();
+  ui::text("Seuil haut : declenchement d'une anomalie au-dessus de cette valeur",
+           90, 350, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Seuil haut = " + String(draftThHigh, 1), 640, 365,
+           &fonts::FreeSansBold18pt7b, ui::RED, ui::PANEL, middle_center);
+  bHighMinus.draw(); bHighPlus.draw();
+  bThSave.draw(); bThCancel.draw();
+}
+
+void openThresholdScreen() {
+  draftThOff = thOff; draftThHigh = thHigh;
+  adminOpen = false; journalOpen = false; thresholdOpen = true;
+  cp::customModalOpen = true;
+  drawThresholdScreen();
+}
+
+void closeCustomScreen();
+
+void saveThresholds() {
+  if (!isfinite(draftThOff) || !isfinite(draftThHigh) || draftThOff < 0.0f ||
+      draftThHigh <= draftThOff || draftThHigh > 10000.0f) {
+    M5.Speaker.tone(400, 180);
+    return;
+  }
+  float oldOff = thOff, oldHigh = thHigh;
+  thOff = draftThOff; thHigh = draftThHigh;
+  prefs.putFloat("thOff", thOff); prefs.putFloat("thHigh", thHigh);
+  cplog::event("THRESHOLDS_CHANGED", "TECHNICIAN_LOCAL", thOff, thHigh, 0,
+               "old_off=" + String(oldOff, 2) + ",old_high=" + String(oldHigh, 2));
+  publishState();
+  closeCustomScreen();
+}
+
+void openAdminMenu() {
+  adminOpen = true; journalOpen = false; thresholdOpen = false; cp::customModalOpen = true;
+  M5.Display.fillScreen(ui::BG);
+  cp::drawHeader("Administration", "Mode demonstration");
+  ui::panel(40, 100, 1200, 450, "Les valeurs ci-dessous sont simulees, pas des mesures reelles");
+  ui::text("MODE DEMONSTRATION - les evenements sont marques SIMULATION dans les journaux",
+           640, 180, &fonts::FreeSansBold18pt7b, ui::RED, ui::PANEL, middle_center);
+  ui::text(simMode ? (simMode == 1 ? "Simulation active : vibration anormale" : "Simulation active : machine a l'arret") : "Aucune simulation active",
+           640, 220, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL, middle_center);
+  bSimFault.draw(); bSimStop.draw(); bSimEnd.draw(); bAdminBack.draw();
+}
+
+void openJournal() {
+  journalOpen = true; adminOpen = false; thresholdOpen = false; cp::customModalOpen = true;
+  M5.Display.fillScreen(ui::BG);
+  cp::drawHeader("Journal local", "Derniers evenements depuis le demarrage");
+  ui::panel(40, 100, 1200, 500, "Evenements recents");
+  ui::text("Stockage : " + cplog::storageName() + "   Libre : " + String((unsigned long)(cplog::freeBytes()/1024)) + " Ko",
+           70, 145, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("A synchroniser : " + String(cplog::pendingBytes()/1024) + " Ko   Evenements non mis en file : " + String(cplog::droppedQueueEvents()),
+           70, 180, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  for (uint8_t i = 0; i < cplog::recentSize(); ++i) {
+    ui::text(cplog::recentAt(i), 80, 235 + i * 42, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  }
+  bJournalBack.draw();
+}
+
+void closeCustomScreen() {
+  adminOpen = false; journalOpen = false; thresholdOpen = false; cp::customModalOpen = false;
+  cp::requestRedraw = true;
 }
 
 void drawStatus() {
@@ -215,9 +454,12 @@ void drawStatus() {
   ui::text(ST_FR[state], 320, 170, &fonts::FreeSansBold24pt7b, ui::WHITE, c, middle_center, 1.5f);
   ui::text("depuis " + dur(s), 320, 240, &fonts::FreeSansBold12pt7b, ui::WHITE, c, middle_center);
   String info = reason;
-  if (simMode) info = "SIMULATION " + String(simMode == 1 ? "panne" : "arret");
-  if (learnLeft) info = "Apprentissage... " + String(learnLeft) + " s";
-  if (info.length()) ui::text(info, 320, 290, &fonts::FreeSans12pt7b, ui::WHITE, c, middle_center);
+  if (simMode) info = "MODE DEMONSTRATION - " + String(simMode == 1 ? "panne simulee" : "arret simule");
+  else if (learnLeft) info = "Apprentissage... " + String(learnLeft) + " s";
+  else if (alertPending) info = (alertSimulated ? "Alerte DEMO - " : "Alerte - ") +
+      String(alertAcknowledged ? "prise en compte - cloture requise" : "en attente de prise en compte");
+  if (info.length()) ui::text(info, 320, 290, &fonts::FreeSans12pt7b,
+                               simMode ? ui::WHITE : (alertPending ? ui::RED : ui::WHITE), c, middle_center);
 }
 
 void drawGauge() {
@@ -246,7 +488,7 @@ void drawGauge() {
 }
 
 void drawRight() {
-  String sig = String(bDay) + bWeek + mtbf + mttr + prevDate + prevTask + curDate + curTask + abnBoot;
+  String sig = String(bDay) + bWeek + mtbf + mttr + prevDate + prevTask + curDate + curTask + abnBoot + alertPending + alertAcknowledged;
   if (sig == sigR) return;
   sigR = sig;
   int x = 660, y = 140;
@@ -284,9 +526,15 @@ void drawAll() { drawStatic(); drawStatus(); drawGauge(); drawRight(); }
 // ---------------------------------------------------------------- setup ----
 void setup() {
   cp::initDisplay();
+  cplog::begin(DEV, "maintenance");
+  auth::begin(DEV);
   prefs.begin("cplab", false);
   thOff = prefs.getFloat("thOff", TH_OFF_DEFAULT);
   thHigh = prefs.getFloat("thHigh", TH_HIGH_DEFAULT);
+  alertPending = prefs.getBool("alertPend", false);
+  alertAcknowledged = prefs.getBool("alertAck", false);
+  alertSimulated = prefs.getBool("alertSim", false);
+  alertConditionActive = false; // l'etat de la machine sera re-evalue par les mesures reelles
 
   pinMode(VIB_PIN, INPUT_PULLUP);
   lastLevel = digitalRead(VIB_PIN);
@@ -298,8 +546,10 @@ void setup() {
   esp_timer_create(&ta, &th);
   esp_timer_start_periodic(th, 1000);           // 1 kHz
   sinceMs = millis();
+  sensorReadyAt = millis() + 5000UL;
 
   cp::onMessage = onMsg; cp::onSubscribe = onSub; cp::onAction = onAct;
+  cp::onIpSettingsRequested = [](){ auth::request(auth::ADMINISTRATOR, "Modifier l'adresse IP du broker MQTT", [](){ cp::ipInput = String(cp::brokerHost); cp::settingsOpen = true; cp::drawSettingsScreen(); }); };
   cp::begin(DEV, "maint", "maint", "Machine " + String(MACHINE_NUM) + " " MACHINE_NAME);
   drawAll();
 }
@@ -311,18 +561,56 @@ void loop() {
   static uint32_t lastEval = 0;
   if (millis() - lastEval >= 1000) { lastEval = millis(); evaluate(); }
   if (millis() - lastPub > 5000) publishState();
+  cplog::service();
 
   auto t = M5.Touch.getDetail();
   if (t.wasPressed()) {
-    if (cp::overlayTouch()) {}
+    if (auth::handleTouch(t.x, t.y)) {}
+    else if (cp::globalTouch(t.x, t.y)) {}
+    else if (thresholdOpen) {
+      if (bOffMinus.contains(t.x, t.y)) { draftThOff = fmaxf(0.0f, draftThOff - 0.5f); if (draftThOff >= draftThHigh) draftThOff = draftThHigh - 0.5f; drawThresholdScreen(); }
+      else if (bOffPlus.contains(t.x, t.y)) { draftThOff = fminf(draftThHigh - 0.5f, draftThOff + 0.5f); drawThresholdScreen(); }
+      else if (bHighMinus.contains(t.x, t.y)) { draftThHigh = fmaxf(draftThOff + 0.5f, draftThHigh - 1.0f); drawThresholdScreen(); }
+      else if (bHighPlus.contains(t.x, t.y)) { draftThHigh = fminf(10000.0f, draftThHigh + 1.0f); drawThresholdScreen(); }
+      else if (bThSave.contains(t.x, t.y)) saveThresholds();
+      else if (bThCancel.contains(t.x, t.y)) closeCustomScreen();
+    }
+    else if (adminOpen) {
+      if (bAdminBack.contains(t.x, t.y)) closeCustomScreen();
+      else if (bSimFault.contains(t.x, t.y)) auth::request(auth::ADMINISTRATOR, "Simuler une panne", [](){ startSimulation(1); openAdminMenu(); });
+      else if (bSimStop.contains(t.x, t.y)) auth::request(auth::ADMINISTRATOR, "Simuler un arret", [](){ startSimulation(2); openAdminMenu(); });
+      else if (bSimEnd.contains(t.x, t.y)) auth::request(auth::ADMINISTRATOR, "Terminer la simulation", [](){ endSimulation(); openAdminMenu(); });
+    }
+    else if (journalOpen) {
+      if (bJournalBack.contains(t.x, t.y)) closeCustomScreen();
+    }
     else if (bAck.contains(t.x, t.y)) acknowledge();
-    else if (bLearn.contains(t.x, t.y)) learnLeft = 10;
-    else if (bFault.contains(t.x, t.y)) { simMode = 1; simUntil = millis() + 20000; }
-    else if (bStop.contains(t.x, t.y))  { simMode = 2; simUntil = millis() + 20000; }
+    else if (bLearn.contains(t.x, t.y)) auth::request(auth::TECHNICIAN, "Apprendre le fonctionnement normal", startLearning);
+    else if (bThreshold.contains(t.x, t.y)) auth::request(auth::TECHNICIAN, "Modifier les seuils vibratoires", openThresholdScreen);
+    else if (bClose.contains(t.x, t.y)) auth::request(auth::TECHNICIAN, "Cloturer une alerte resolue", closeAlert);
+    else if (bJournal.contains(t.x, t.y)) openJournal();
+    else if (bAdmin.contains(t.x, t.y)) auth::request(auth::ADMINISTRATOR, "Ouvrir l'administration", openAdminMenu);
   }
 
   cp::service();
-  if (cp::requestRedraw) { cp::requestRedraw = false; drawAll(); }
+  auth::service();
+  static uint32_t lastMaintJournalSeq = 0;
+  if (journalOpen) {
+    uint32_t curSeq = cplog::currentSequence();
+    if (curSeq != lastMaintJournalSeq) {
+      lastMaintJournalSeq = curSeq;
+      openJournal();
+    }
+  } else {
+    lastMaintJournalSeq = cplog::currentSequence();
+  }
+  if (cp::requestRedraw && !auth::isOpen() && cp::customModalOpen) {
+    cp::requestRedraw = false;
+    if (thresholdOpen) drawThresholdScreen();
+    else if (adminOpen) openAdminMenu();
+    else if (journalOpen) openJournal();
+  }
+  if (cp::requestRedraw && cp::canDraw()) { cp::requestRedraw = false; drawAll(); }
   static uint32_t lastUi = 0;
   if (cp::canDraw() && millis() - lastUi > 500) { lastUi = millis(); drawStatus(); drawGauge(); drawRight(); }
 }

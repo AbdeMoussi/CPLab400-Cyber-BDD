@@ -1,0 +1,5 @@
+timestamp_utc;uptime_ms;boot;seq;event_id;device;role;event;state;value1;value2;value3;details;crc32
+2026-11-04T10:00:00Z;1000;12;1;prod-st1-12-1;prod-st1;production;BOOT;START;12.000;0.000;0.000;littlefs_ready;4EB55880
+2026-11-04T10:00:12Z;13000;12;2;prod-st1-12-2;prod-st1;production;PIECE;RUN;1.000;0.000;0.000;sensor;033A762F
+2026-11-04T10:00:24Z;25000;12;3;prod-st1-12-3;prod-st1;production;PIECE;RUN;2.000;12000.000;5.000;sensor;82E6B389
+2026-11-04T10:00:30Z;31000;12;4;prod-st1-12-4;prod-st1;production;MQTT_DISCONNECTED;DOWN;0.000;0.000;0.000;10.59.98.65;05A5C905

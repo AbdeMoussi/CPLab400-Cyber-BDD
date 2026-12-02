@@ -1,0 +1,32 @@
+CPLab_Tab5_Securite_DataLogger v2.1.0
+.gitignore (secrets.h exclus du suivi Git)
+
+CPLab_Maint/
+  CPLab_Maint.ino
+  config.h
+  secrets.example.h
+  secrets.h (placeholders seulement ; configurer localement)
+  cplab_common.h
+  cplab_logger.h (LittleFS + queue NDJSON + ACK applicatif)
+  cplab_security.h (PIN technicien/admin)
+CPLab_ProdStation/
+  CPLab_ProdStation.ino
+  config.h
+  secrets.example.h
+  secrets.h (placeholders seulement ; configurer localement)
+  cplab_common.h
+  cplab_logger.h
+  cplab_security.h
+DOCUMENTATION/
+  MATRICE_FONCTIONNELLE.md
+  PROTOCOLE_TEST.md
+  PRESENTATION_ORALE.md
+  CONTRAT_SYNCHRONISATION_MQTT.md
+  CABLAGE_CAPTEURS.md
+SECURITE_MQTT/
+  acl.example
+  mosquitto.conf.example
+  README_SECURITE.md
+exemples_csv/
+tools/
+  verify_logger.py

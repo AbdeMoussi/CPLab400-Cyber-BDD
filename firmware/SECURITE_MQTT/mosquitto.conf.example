@@ -1,0 +1,24 @@
+# ============================================================================
+# CPLab — Configuration Mosquitto Sécurisée (v2.2 MQTTS / TLS)
+# ============================================================================
+
+# Interdire les connexions anonymes (obligatoire)
+allow_anonymous false
+
+# Fichiers de contrôle d'accès
+password_file C:/mosquitto/passwd
+acl_file C:/mosquitto/acl
+
+# ----------------------------------------------------------------------------
+# Listener MQTTS chiffré TLS (port 8883 par défaut v2.2)
+# ----------------------------------------------------------------------------
+listener 8883
+cafile C:/mosquitto/certs/ca.crt
+certfile C:/mosquitto/certs/server.crt
+keyfile C:/mosquitto/certs/server.key
+tls_version tlsv1.2
+
+# ----------------------------------------------------------------------------
+# Listener non chiffré optionnel (développement local uniquement)
+# Décommenter si vous souhaitez conserver le port 1883 en parallèle pour le debug :
+# listener 1883 127.0.0.1

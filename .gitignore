@@ -18,3 +18,6 @@ mosquitto.db
 cplab_sync/
 *.ndjson
 node_modules/
+
+# Firmware Tab5 : secrets locaux (Wi-Fi, MQTT, PIN, cle HMAC, jeton)
+firmware/**/secrets.h

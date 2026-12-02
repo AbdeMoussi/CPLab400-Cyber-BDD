@@ -95,7 +95,7 @@ void publishCount() {
   lastPub = millis();
 }
 
-void registerPiece() {
+void registerPiece(const String& source = "sensor") {
   uint32_t now = millis();
   if (lastPieceMs) {
     cyc[cycI] = now - lastPieceMs;
@@ -106,12 +106,15 @@ void registerPiece() {
   count++;
   saveDirty = true;
   lastChange = now;
+  cplog::event("PIECE", waiting() ? "WAIT" : "RUN", count, avgCycle(), cadence(), source);
   publishCount();
 }
 
-void resetCount(uint32_t v = 0) {
+void resetCount(uint32_t v = 0, const String& source = "local_ui") {
+  uint32_t oldCount = count;
   count = v; cycN = cycI = 0; lastPieceMs = 0;
   saveDirty = true; lastChange = millis();
+  cplog::event(v == 0 ? "COUNT_RESET" : "COUNT_SET", "CONFIG", oldCount, v, 0, source);
   publishCount();
 }
 
@@ -125,6 +128,7 @@ void onMsg(const String& t, const String& p) {
     ofName = d["of"] | "--";
     taktS  = d["takt_s"] | TAKT_DEFAULT_S;
     wipMax = d["wip_max"] | WIP_MAX_DEFAULT;
+    cplog::event("ORDER_UPDATE", "CONFIG", taktS, wipMax, 0, "of=" + ofName);
     orderQty = 0;
     if (d["qty"].is<JsonObject>()) for (JsonPair kv : d["qty"].as<JsonObject>()) orderQty += kv.value().as<uint32_t>();
     cp::requestRedraw = true;   // header shows the OF number
@@ -138,17 +142,27 @@ void onSub() {
 }
 void onAct(JsonDocument& d) {
   String c = d["cmd"] | "";
-  if (c == "reset") resetCount(0);
-  else if (c == "set") resetCount(d["value"] | 0);
-  else if (c == "sim_piece") registerPiece();
+  if (c == "reset") resetCount(0, "mqtt_action");
+  else if (c == "set") {
+    uint32_t requested = d["value"] | UINT32_MAX;
+    if (requested <= 1000000UL) resetCount(requested, "mqtt_action");
+    else cplog::event("ACTION_REJECTED", "INVALID_VALUE", requested, 1000000, 0, "set_count_out_of_range");
+  }
+  else if (c == "sim_piece")
+    cplog::event("ACTION_REJECTED", "TEST_PIECE_DISABLED", 0, 0, 0,
+                 "test_event_must_not_change_real_production_count");
+  else cplog::event("UNKNOWN_ACTION", "REJECTED", 0, 0, 0, c);
 }
 
 // ---------------------------------------------------------------- UI -------
 const int AX = 20, AY = 92, AW = 600, AH = 500;     // left panel: counting
 const int BX = 640, BY = 92, BW = 620, BH = 500;    // right panel: kanban
-ui::Button bTest  = {20, 612, 300, 88, "+1 piece (test)", ui::BLUE};
-ui::Button bReset = {340, 612, 300, 88, "Reset (maintenir)", ui::GREY};
+ui::Button bReset = {20, 612, 300, 88, "Reinitialiser compteur", ui::GREY};
+ui::Button bAdmin = {340, 612, 300, 88, "Administration", ui::INK};
 ui::Button bInfo  = {660, 612, 300, 88, "Identifier", ui::MUTED};
+ui::Button bJournal = {980, 612, 280, 88, "Journal local", ui::BLUE};
+ui::Button bAdminBack = {440, 620, 400, 60, "Retour", ui::BLUE};
+bool prodAdminOpen = false, prodJournalOpen = false;
 String sigA, sigB;
 
 void drawStatic() {
@@ -156,7 +170,7 @@ void drawStatic() {
   cp::drawHeader("Poste " + String(ST) + " - " + STATION_NAME, "OF " + ofName);
   ui::panel(AX, AY, AW, AH, "Pieces comptees");
   ui::panel(BX, BY, BW, BH, ("Kanban vers poste " + String(ST + 1)).c_str());
-  bTest.draw(); bReset.draw(); bInfo.draw();
+  bReset.draw(); bAdmin.draw(); bInfo.draw(); bJournal.draw();
   sigA = sigB = "";
 }
 
@@ -218,9 +232,53 @@ void drawB() {
 
 void drawAll() { drawStatic(); drawA(); drawB(); }
 
+void openProdAdmin() {
+  prodAdminOpen = true; prodJournalOpen = false; cp::customModalOpen = true;
+  M5.Display.fillScreen(ui::BG);
+  cp::drawHeader("Administration production", "Diagnostics locaux");
+  ui::panel(40, 100, 1200, 480, "Stockage et journalisation");
+  ui::text("Stockage : " + cplog::storageName(), 80, 170, &fonts::FreeSansBold18pt7b, ui::INK, ui::PANEL);
+  ui::text("Espace libre : " + String((unsigned long)(cplog::freeBytes()/1024)) + " Ko", 80, 230,
+           &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Evenements en attente : " + String(cplog::pendingBytes()/1024) + " Ko", 80, 275,
+           &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Evenements non mis en file : " + String(cplog::droppedQueueEvents()), 80, 320,
+           &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Fichier local : " + cplog::fileName(), 80, 360,
+           &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Compteur : " + String(count) + " pieces", 80, 400,
+           &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("Le compteur reste persistant apres redemarrage. La remise a zero demande un PIN technicien.",
+           80, 455, &fonts::FreeSans12pt7b, ui::MUTED, ui::PANEL);
+  bAdminBack.draw();
+}
+
+void drawProdJournal() {
+  M5.Display.fillScreen(ui::BG);
+  cp::drawHeader("Journal local", "Derniers evenements depuis le demarrage");
+  ui::panel(40, 100, 1200, 500, "Evenements recents");
+  for (uint8_t i = 0; i < cplog::recentSize(); ++i)
+    ui::text(cplog::recentAt(i), 80, 165 + i * 48, &fonts::FreeSans12pt7b, ui::INK, ui::PANEL);
+  ui::text("A synchroniser : " + String(cplog::pendingBytes()/1024) + " Ko", 80, 535,
+           &fonts::FreeSans12pt7b, ui::MUTED, ui::PANEL);
+  bAdminBack.draw();
+}
+
+void openProdJournal() {
+  prodJournalOpen = true; prodAdminOpen = false; cp::customModalOpen = true;
+  drawProdJournal();
+}
+
+void closeProdOverlay() {
+  prodAdminOpen = false; prodJournalOpen = false; cp::customModalOpen = false;
+  cp::requestRedraw = true;
+}
+
 // ---------------------------------------------------------------- setup ----
 void setup() {
   cp::initDisplay();
+  cplog::begin(DEV, "production");
+  auth::begin(DEV);
   prefs.begin("cplab", false);
   count = prefs.getUInt("count", 0);
 
@@ -230,6 +288,7 @@ void setup() {
   cp::onMessage = onMsg;
   cp::onSubscribe = onSub;
   cp::onAction = onAct;
+  cp::onIpSettingsRequested = [](){ auth::request(auth::ADMINISTRATOR, "Modifier l'adresse IP du broker MQTT", [](){ cp::ipInput = String(cp::brokerHost); cp::settingsOpen = true; cp::drawSettingsScreen(); }); };
   cp::begin(DEV, "prod-station", "prod", String("Poste ") + ST + " " + STATION_NAME);
   drawAll();
 }
@@ -245,17 +304,48 @@ void loop() {
   while (pending--) registerPiece();
 
   auto t = M5.Touch.getDetail();
-  if (t.wasPressed() && !cp::ov.visible) {
-    if (bTest.contains(t.x, t.y)) registerPiece();
+  if (t.wasPressed()) {
+    if (auth::handleTouch(t.x, t.y)) {}
+    else if (cp::globalTouch(t.x, t.y)) {}
+    else if (prodAdminOpen || prodJournalOpen) {
+      if (bAdminBack.contains(t.x, t.y)) closeProdOverlay();
+    }
+    else if (bReset.contains(t.x, t.y))
+      auth::request(auth::TECHNICIAN, "Reinitialiser le compteur de pieces", [](){ resetCount(0, "local_technician"); });
+    else if (bAdmin.contains(t.x, t.y))
+      auth::request(auth::ADMINISTRATOR, "Ouvrir les diagnostics administrateur", openProdAdmin);
+    else if (bJournal.contains(t.x, t.y)) openProdJournal();
     else if (bInfo.contains(t.x, t.y)) cp::identifyUntil = millis() + 3000;
-  } else if (t.wasPressed()) cp::overlayTouch();
-  if (t.wasHold() && bReset.contains(t.x, t.y) && !cp::ov.visible) resetCount(0);
+  }
 
+  static bool previousWaiting = true;
+  static bool waitingInitialized = false;
+  bool currentWaiting = waiting();
+  if (!waitingInitialized) {
+    previousWaiting = currentWaiting;
+    waitingInitialized = true;
+  } else if (currentWaiting != previousWaiting) {
+    cplog::event("PRODUCTION_STATE", currentWaiting ? "WAIT" : "RUN", count, avgCycle(), cadence(), "state_transition");
+    previousWaiting = currentWaiting;
+  }
+
+  cplog::service();
   if (millis() - lastPub > 5000) publishCount();      // refresh RUN/WAIT state
   if (saveDirty && millis() - lastChange > 3000) { prefs.putUInt("count", count); saveDirty = false; }
 
   cp::service();
-  if (cp::requestRedraw) { cp::requestRedraw = false; drawAll(); }
+  auth::service();
+  static uint32_t lastJournalSeq = 0;
+  if (prodJournalOpen) {
+    uint32_t curSeq = cplog::currentSequence();
+    if (curSeq != lastJournalSeq) {
+      lastJournalSeq = curSeq;
+      drawProdJournal();
+    }
+  } else {
+    lastJournalSeq = cplog::currentSequence();
+  }
+  if (cp::requestRedraw && cp::canDraw()) { cp::requestRedraw = false; drawAll(); }
   static uint32_t lastUi = 0;
   if (cp::canDraw() && millis() - lastUi > 250) { lastUi = millis(); drawA(); drawB(); }
 }

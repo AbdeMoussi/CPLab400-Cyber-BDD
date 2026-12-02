@@ -10,9 +10,10 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 ```
   Tab5 PRODUCTION ──┐          ┌──────────────── SERVEUR (Windows) ────────────────┐
   CPLab_ProdStation │  Wi-Fi   │  Mosquitto 2.1                                    │
-                    ├─────────►│   :1883  MQTT TCP (Tab5 + Node-RED local)         │
-  Tab5 MAINTENANCE  │  MQTT    │   :9001  WebSocket       ── login + ACL           │
-  CPLab_Maint ──────┘  :1883   │   :9443  WebSocket TLS   ── login + ACL           │
+                    ├─────────►│   :8883  MQTTS (TLS) ── login + ACL  (Tab5 v2.2)  │
+  Tab5 MAINTENANCE  │  MQTTS   │   :1883  MQTT TCP (Node-RED local)                │
+                    │          │   :9001  WebSocket       ── login + ACL           │
+  CPLab_Maint ──────┘  :8883   │   :9443  WebSocket TLS   ── login + ACL           │
                                │        │ MQTT                                     │
                                │        ▼                                          │
                                │  Node-RED 5  (HTTPS :1880)                        │
@@ -38,7 +39,7 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 
 | Dossier | Contenu |
 |---|---|
-| [`firmware/`](firmware) | Les 2 firmwares des Tab5 : `CPLab_ProdStation` (production) et `CPLab_Maint` (maintenance, + `Test_Capteur_Vibration`), avec nos `config.h` (compte MQTT `cplab`). |
+| [`firmware/`](firmware) | Les 2 firmwares des Tab5, **version 2.1 (fonctions v2.2)** : `CPLab_ProdStation` (production) et `CPLab_Maint` (maintenance). Ils sont accompagnés de leur [`README_FR.md`](firmware/README_FR.md), de `DOCUMENTATION/` (contrat de synchronisation, protocole de test, câblage, matrice), de `SECURITE_MQTT/` (exemples de conf et d'ACL en 8883), de `tools/verify_logger.py` (vérification HMAC des journaux), de `exemples_csv/` et de `Test_Capteur_Vibration`. |
 | [`broker/`](broker) | `mosquitto.conf` sécurisé (3 listeners), `acl`, modèle de certificat `certs/server.ext.example`. `mosquitto.original.conf` = version d'origine pour comparaison. |
 | [`nodered/`](nodered) | `flows.json` (nos flows), `settings.js` (HTTPS + middleware d'auth), `api-auth.js`, `set-api-password.js`, `package.json` (nœuds à installer). `cplab_flows.original.json` = flows d'origine. |
 | [`database/`](database) | `schema.sql` (table `mesures`) et `requetes_utiles.sql`. |
@@ -61,6 +62,10 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 | — | API historique protégée : **auth HTTP Basic**, mots de passe stockés en **hash scrypt** (jamais en clair), comparaison à temps constant, **anti brute force** (5 échecs → blocage 60 s par IP), CORS restreint, méthode GET uniquement | `nodered/api-auth.js`, `set-api-password.js` |
 | — | Interface web à **rôles** (admin / production / maintenance) : onglets et actions filtrés selon le compte | `web/*/index.html` |
 | — | API en lecture seule, requête SQL **préparée** et `limit` borné à 1..500 (pas d'injection SQL) | flow « APi Historique SQL » |
+| Tab5 en MQTT clair sur 1883 | **MQTTS (TLS) sur 8883** via `WiFiClientSecure`, avec validation par le certificat de la CA (`ROOT_CA_CERT`) | `firmware/*/config.h`, `secrets.h` |
+| Actions locales sans contrôle | **PIN technicien / administrateur** pour chaque action sensible (apprentissage, seuils, clôture d'alerte, RAZ compteur, simulation, IP broker), blocage de 60 s après 5 échecs (conservé en NVS), effacement des PIN en RAM | `cplab_security.h` |
+| `reboot` distant sans contrôle | Le reboot exige le PIN admin ou un jeton secret ; une tentative non autorisée déclenche `SECURITY_ALERT` | `.ino` |
+| Aucune trace sur la tablette | **Journal local signé HMAC-SHA256** (LittleFS, sans microSD), rotation, file *store-and-forward* avec quarantaine (Dead-Letter Queue) après 5 envois sans ACK | `cplab_logger.h`, `tools/verify_logger.py` |
 | — | Synchronisation TAB5 → Node-RED fiable : dédoublonnage par `event_id`, persistance sur disque **avant** l'ACK (`cplab/cmd/<dev>/sync_ack`), contrôle de cohérence `device`/topic | flow « CPLab Sync » |
 
 ### Base de données (SQLite)
@@ -106,7 +111,7 @@ Importez ensuite `broker/certs/ca.crt` dans les **Autorités de certification ra
 1. Installez Mosquitto (https://mosquitto.org/download/).
 2. Créez les comptes : `.\scripts\create-mqtt-users.ps1` (PowerShell) → génère `broker/passwd`.
 3. Copiez `broker/mosquitto.conf`, `broker/acl` et `broker/passwd` dans `C:\Program Files\mosquitto\`, vérifiez les chemins `cafile/certfile/keyfile`, puis redémarrez le service **Mosquitto Broker** (ou en test : `mosquitto -c mosquitto.conf -v`).
-4. Ouvrez les ports **1883, 9001, 9443** (et 1880, 8443) dans le pare-feu Windows du serveur.
+4. Ouvrez les ports **8883, 9001, 9443** (et 1880, 8443 ; 1883 seulement si un client distant en a besoin) dans le pare-feu Windows du serveur.
 
 Test rapide :
 
@@ -150,10 +155,14 @@ Depuis le PC de supervision, ouvrir `https://<ip-serveur>:8443` (`serve-https.js
 
 ### 5. Firmware des Tab5 (production et maintenance)
 
-1. Arduino IDE → carte **M5Tab5** (core m5stack esp32 3.2.x), PSRAM activée. Bibliothèques : M5Unified, M5GFX, PubSubClient, ArduinoJson 7.
-2. Dans chaque `config.h` : `WIFI_SSID`, `WIFI_PASS`, `BROKER_HOST` (IP du serveur), `MQTT_USER`/`MQTT_PASS`, numéro de station/machine.
-3. `cplab_common.h` est identique dans les deux dossiers : si vous le modifiez, recopiez-le dans l'autre.
-4. `firmware/CPLab_Maint/Test_Capteur_Vibration` : petit sketch pour valider le câblage du capteur de vibration seul.
+Le détail complet se trouve dans [`firmware/README_FR.md`](firmware/README_FR.md).
+
+1. Arduino IDE → carte **M5Tab5** (core m5stack esp32 3.2.2 ou plus), **profil de partition contenant `spiffs`** (journal LittleFS). Bibliothèques : M5Unified ≥ 0.2.23, M5GFX ≥ 0.2.30, PubSubClient, ArduinoJson 7.
+2. Dans chaque dossier, copiez `secrets.example.h` en **`secrets.h`** (exclu de Git). Remplissez le Wi-Fi, le compte MQTT, `TECH_PIN` / `ADMIN_PIN` (deux codes différents), `LOG_HMAC_KEY` et `REMOTE_ACTION_TOKEN`, puis collez le contenu de `broker/certs/ca.crt` dans `ROOT_CA_CERT`.
+3. Dans `config.h` : `BROKER_HOST` (IP du serveur), `USE_TLS 1` (port 8883), puis le numéro de station ou de machine.
+4. `cplab_common.h`, `cplab_logger.h` et `cplab_security.h` existent en double, un exemplaire par dossier. Si vous en modifiez un, reportez la modification dans l'autre.
+5. `firmware/Test_Capteur_Vibration` : petit sketch pour valider seul le câblage du capteur de vibration.
+6. Pour vérifier un journal récupéré sur une tablette : `python firmware/tools/verify_logger.py <fichier.csv>`.
 
 Sans la ligne physique : onglet **CPLab Simulator** de Node-RED → « Start simulation ».
 
@@ -169,14 +178,16 @@ Identiques au projet d'origine (voir le [README d'origine](https://github.com/in
 
 ## Limites connues / pistes
 
-- Le listener **1883 reste anonyme et en clair** : les Tab5 (PubSubClient) ne font pas encore de TLS. Étape suivante : `allow_anonymous false` + `password_file` + `acl_file` sur 1883, puis `WiFiClientSecure` sur l'ESP32 (port 8883).
-- Le firmware qui publie sur `cplab/sync/…` (avec `event_id` et `hmac`) n'est pas dans ce dépôt ; seul le côté Node-RED (réception, dédoublonnage, ACK) l'est. La vérification de la signature HMAC côté Node-RED reste à ajouter.
+- Le listener **1883 reste anonyme et en clair** pour Node-RED, qui tourne en local sur le serveur. À durcir avec `listener 1883 127.0.0.1` ou avec un compte dédié (`nodered-supervisor` dans `firmware/SECURITE_MQTT/acl.example`).
+- Le firmware v2.1 n'a pas encore été validé sur les deux Tab5 physiques : compilation et recette à faire avec `firmware/DOCUMENTATION/PROTOCOLE_TEST.md`.
+- La signature HMAC des événements `cplab/sync/…` n'est pas encore vérifiée côté Node-RED : elle est seulement stockée dans le `.ndjson`.
+- Les Tab5 utilisent encore le compte partagé `cplab`. L'ACL d'exemple prévoit un compte par tablette (`tab5-prod-st1`, `tab5-maint-m1`).
 - `/api/festo/historique` n'a qu'un compte (`admin`) ; l'auth Basic n'est sûre qu'en HTTPS (d'où `requireHttps`).
 - La base n'a pas de purge automatique (requête fournie dans `database/requetes_utiles.sql`).
 
 ## Secrets (non versionnés)
 
-Volontairement exclus via `.gitignore` : `broker/passwd`, clés/certificats (`*.key`, `*.crt`, `*.pem`), `nodered/api-users.json`, `flows_cred.json`, la base `*.db` et les journaux `*.ndjson`. Les `config.h` contiennent des valeurs d'exemple (`VOTRE_SSID`, `CHANGE_ME`) à remplacer.
+Volontairement exclus via `.gitignore` : `broker/passwd`, clés/certificats (`*.key`, `*.crt`, `*.pem`), `nodered/api-users.json`, `flows_cred.json`, la base `*.db` et les journaux `*.ndjson`. Côté firmware, seuls les `secrets.example.h` sont versionnés : les `secrets.h` (Wi-Fi, MQTT, PIN, clé HMAC, jeton) sont exclus.
 
 ## Crédits
 
