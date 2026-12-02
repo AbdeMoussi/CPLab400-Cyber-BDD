@@ -44,7 +44,7 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 | [`nodered/`](nodered) | `flows.json` (nos flows), `settings.js` (HTTPS + middleware d'auth), `api-auth.js`, `set-api-password.js`, `package.json` (nœuds à installer). `cplab_flows.original.json` = flows d'origine. |
 | [`database/`](database) | `schema.sql` (table `mesures`) et `requetes_utiles.sql`. |
 | [`web/supervision-https/`](web/supervision-https) | Supervision servie en HTTPS (`serve-https.js`, port 8443), connexion forcée en `wss://` sur 9443. |
-| [`web/supervision-historique/`](web/supervision-historique) | Supervision avec l'onglet **Historique SQL** (réservé au rôle admin) : graphiques, tableau, export CSV. |
+| [`web/supervision-historique/`](web/supervision-historique) | **Page principale** (`supervision_festo_historique_admin`) : supervision + onglet **Historique SQL** réservé à admin (graphiques, tableau, export CSV). |
 | [`scripts/`](scripts) | `generate-certs.sh` (CA + certificat serveur), `create-mqtt-users.ps1` (comptes Mosquitto), **`Lancer_CPLab.bat` / `Arreter_CPLab.bat`** (démarre ou arrête Mosquitto, Node-RED et le site HTTPS en un double-clic). |
 | [`docs/wireshark-origine/`](docs/wireshark-origine) | Captures du projet d'origine (invethic) : MQTT en clair, CONNECT et PUBLISH lisibles. |
 | [`docs/wireshark-securise/`](docs/wireshark-securise) | Nos captures du 02/12/2026 : avant/après 1883 → 8883, trafic réel des 2 Tab5 en MQTTS, API en HTTPS (`.pcapng` + images). |
@@ -143,20 +143,15 @@ node-red
 
 ### 4. PC de supervision
 
-Copiez le dossier `web/` et `broker/certs/ca.crt` sur le PC de supervision et importez `ca.crt` (voir étape 1).
+Copiez le dossier `web/` et `broker/certs/ca.crt` sur le PC de supervision, puis importez `ca.crt` (voir l'étape 1).
 
-**Page Node-RED** : `https://<ip-serveur>:1880/dashboard` (dashboard) ou `https://<ip-serveur>:1880` (éditeur).
+**Page principale : `web/supervision-historique/index.html`** (c'est `supervision_festo_historique_admin` du projet). Ouvrez-la par **double-clic** (`file://`) : c'est la seule origine acceptée par l'API historique (CORS `null` dans `api-auth.js`).
 
-**Version HTTPS / wss (recommandée)**
+1. Ouvrez d'abord `https://<ip-serveur>:1880/dashboard` et acceptez le certificat de Node-RED. Sans ça, l'onglet Historique SQL ne peut pas joindre l'API.
+2. Dans la page, broker `ws://<ip-serveur>:9001` (ou `wss://<ip-serveur>:9443` si `ca.crt` est importé), puis un compte `admin`, `cplab` ou `maintenance`.
+3. Avec `admin`, l'onglet **Historique SQL** utilise l'adresse `https://<ip-serveur>:1880/api/festo/historique`.
 
-```powershell
-cd web\supervision-https
-node serve-https.js        # sur le serveur → https://<ip-serveur>:8443
-```
-
-Depuis le PC de supervision, ouvrir `https://<ip-serveur>:8443` (`serve-https.js` utilise le certificat du serveur, il se lance donc sur le serveur ; ouvrez aussi le port 8443) et se connecter avec `wss://<ip-serveur>:9443` et un compte `admin`, `cplab` ou `maintenance`.
-
-**Version avec historique SQL** : sur le PC de supervision, ouvrir `web/supervision-historique/index.html` (double-clic), broker `ws://<ip-serveur>:9001`, compte `admin`, puis onglet **Historique SQL** avec l'adresse `https://<ip-serveur>:1880/api/festo/historique`. La page ouverte en `file://` a l'origine `null`, seule origine autorisée par le CORS de `api-auth.js`.
+`web/supervision-https/` est une variante servie en HTTPS (`node serve-https.js`, port 8443) qui impose `wss://`. Elle n'a pas l'onglet Historique SQL.
 
 ### 5. Firmware des Tab5 (production et maintenance)
 
@@ -173,7 +168,7 @@ Sans la ligne physique : onglet **CPLab Simulator** de Node-RED → « Start sim
 
 ### Lancement rapide (serveur Windows)
 
-Après l'installation, `scripts\Lancer_CPLab.bat` démarre les 3 services, chacun dans sa fenêtre : Mosquitto (avec `broker\mosquitto.conf`), Node-RED et le site HTTPS. Il ouvre ensuite le dashboard et la supervision dans le navigateur. Si Mosquitto n'est pas dans `C:\Program Files\mosquitto`, modifiez la variable `MOSQ` en haut du fichier. Le service Windows « mosquitto » doit être arrêté. `scripts\Arreter_CPLab.bat` arrête tout.
+Après l'installation, `scripts\Lancer_CPLab.bat` démarre Mosquitto (avec `broker\mosquitto.conf`) et Node-RED, chacun dans sa fenêtre. Il ouvre ensuite le dashboard et la page principale `web\supervision-historique\index.html`. Si Mosquitto n'est pas dans `C:\Program Files\mosquitto`, modifiez la variable `MOSQ` en haut du fichier. Le service Windows « mosquitto » doit être arrêté. `scripts\Arreter_CPLab.bat` arrête tout.
 
 ## Topics MQTT
 

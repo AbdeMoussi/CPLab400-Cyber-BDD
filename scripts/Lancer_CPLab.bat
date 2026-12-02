@@ -2,9 +2,9 @@
 chcp 65001 >nul
 setlocal
 REM ======================================================================
-REM  CPLab 400 - lance Mosquitto, Node-RED et le site de supervision HTTPS
+REM  CPLab 400 - lance Mosquitto, Node-RED et ouvre la supervision (web\supervision-historique)
 REM  Version du depot : scripts\Lancer_CPLab.bat (broker\ doit contenir passwd)
-REM  Pour tout arreter : scripts\Arreter_CPLab.bat
+REM  Double-cliquer ce fichier. Pour tout arreter : Arreter_CPLab.bat
 REM  Option : Lancer_CPLab.bat nobrowser  (n'ouvre pas le navigateur)
 REM ======================================================================
 set "ROOT=%~dp0..\"
@@ -42,25 +42,29 @@ if %errorlevel%==0 (
     start "CPLab - Node-RED" cmd /k node-red
 )
 
-REM --- 3. Site de supervision HTTPS ---------------------------------------
-netstat -ano | find ":8443 " | find "LISTENING" >nul
-if %errorlevel%==0 (
-    echo  [=] Site deja lance ^(port 8443 occupe^), etape ignoree.
+REM --- 3. Page web principale ----------------------------------------------
+REM supervision_festo_historique_admin s'ouvre en local (file://) : c'est la
+REM seule origine acceptee par l'API historique (CORS "null" dans api-auth.js).
+set "PAGE=%ROOT%web\supervision-historique\index.html"
+if not exist "%PAGE%" (
+    echo  [!] Page introuvable : %PAGE%
 ) else (
-    echo  [3/3] Supervision : https://localhost:8443  ^(broker : wss://localhost:9443^)
-    start "CPLab - Supervision HTTPS" /D "%ROOT%web\supervision-https" cmd /k node serve-https.js
+    echo  [3/3] Supervision : web\supervision-historique\index.html
+    echo        broker ws://localhost:9001 ^(ou wss://localhost:9443^), API https://localhost:1880/api/festo/historique
 )
 
 echo.
-echo  Adresses IPv4 de ce PC ^(doit correspondre a BROKER_HOST des Tab5^) :
+echo  Adresses IPv4 de ce PC ^(doivent correspondre a l'IP saisie sur les Tab5^) :
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do echo     %%a
 echo.
 
 if /i "%~1"=="nobrowser" goto fin
 echo  Ouverture du navigateur dans 12 s ^(le temps que Node-RED demarre^)...
 ping -n 13 127.0.0.1 >nul
+REM Le dashboard en premier : il permet d'accepter le certificat HTTPS de Node-RED,
+REM sans quoi l'onglet Historique SQL ne peut pas joindre l'API.
 start "" "https://localhost:1880/dashboard"
-start "" "https://localhost:8443"
+if exist "%PAGE%" start "" "%PAGE%"
 
 :fin
 echo.
