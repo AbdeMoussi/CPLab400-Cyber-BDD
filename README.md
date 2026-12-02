@@ -163,6 +163,7 @@ Le détail complet se trouve dans [`firmware/README_FR.md`](firmware/README_FR.m
 4. `cplab_common.h`, `cplab_logger.h` et `cplab_security.h` existent en double, un exemplaire par dossier. Si vous en modifiez un, reportez la modification dans l'autre.
 5. `firmware/Test_Capteur_Vibration` : petit sketch pour valider seul le câblage du capteur de vibration.
 6. Pour vérifier un journal récupéré sur une tablette : `python firmware/tools/verify_logger.py <fichier.csv>`.
+   Démo d'inviolabilité : `firmware/exemples_csv/prod-st1_demo_modifie.csv` est un journal volontairement modifié. L'outil le rejette (« HMAC-SHA256 invalide » à la ligne 4), alors que `prod-st1_exemple_hmac.csv` passe.
 
 Sans la ligne physique : onglet **CPLab Simulator** de Node-RED → « Start simulation ».
 

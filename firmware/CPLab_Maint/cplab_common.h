@@ -15,6 +15,9 @@
 // ============================================================================
 #pragma once
 #include <M5Unified.h>
+#include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <WiFi.h>
 #include "config.h"
 #if USE_TLS
@@ -112,6 +115,15 @@ WiFiClient net;
 #endif
 PubSubClient mqtt(net);
 
+// The connection task owns mqtt and net until it posts its result.
+enum class MqttConnectState { Idle, Running, Connected, Failed };
+std::atomic<MqttConnectState> mqttConnectState{MqttConnectState::Idle};
+bool brokerChangePending = false;
+
+inline bool mqttConnected() {
+  return mqttConnectState.load() == MqttConnectState::Idle && mqtt.connected();
+}
+
 String devId, devRole, devGroup, devTitle;
 
 // hooks set by each sketch
@@ -139,7 +151,8 @@ uint32_t lastWifiTry = 0, lastMqttTry = 0, lastHb = 0;
 //  Broker IP settings - editable from the tablet, persisted in NVS
 // ----------------------------------------------------------------------------
 Preferences cfgPrefs;
-char brokerHost[32];            // active broker IP/host actually used by mqtt
+char brokerHost[32];            // configured broker shown in the UI
+char activeBrokerHost[32];      // stable while PubSubClient uses this address
 bool settingsOpen = false;      // IP settings modal open?
 String ipInput;                 // buffer being typed on the on-screen keypad
 ui::Button ipSettingsBtn{0, 0, 0, 0, "IP", ui::GREY};
@@ -175,16 +188,13 @@ inline void applyBrokerHost(const String& ip) {
   cfgPrefs.begin("cplab", false);                      // read/write
   cfgPrefs.putString("brokerIp", ip);
   cfgPrefs.end();
-  mqtt.disconnect();
-  mqtt.setServer(brokerHost, BROKER_PORT);
-  mqtt.setSocketTimeout(3);
-  lastMqttTry = 0;
+  brokerChangePending = true;
 }
 
 inline String topic(const String& sub) { return String(TOPIC_ROOT) + "/" + sub; }
 
 inline bool publish(const String& sub, const String& payload, bool retain = false) {
-  if (!mqtt.connected()) return false;
+  if (!mqttConnected() || brokerChangePending) return false;
   return mqtt.publish(topic(sub).c_str(), payload.c_str(), retain);
 }
 inline bool publishJson(const String& sub, JsonDocument& d, bool retain = false) {
@@ -320,12 +330,29 @@ void begin(const String& id, const String& role, const String& group, const Stri
   #endif
 #endif
 
-  mqtt.setServer(brokerHost, BROKER_PORT);
+  strcpy(activeBrokerHost, brokerHost);
+  mqtt.setServer(activeBrokerHost, BROKER_PORT);
   mqtt.setCallback(callback);
   mqtt.setBufferSize(2048);
   mqtt.setKeepAlive(15);
   net.setTimeout(1);
   mqtt.setSocketTimeout(1);
+}
+
+void connectMqtt(void*) {
+  net.setTimeout(1);
+  mqtt.setSocketTimeout(1);
+  bool connected;
+  {
+    String clientId = devId + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+    String will = topic("status/" + devId);
+    const char* user = MQTT_USER[0] ? MQTT_USER : nullptr;
+    const char* password = MQTT_PASS[0] ? MQTT_PASS : nullptr;
+    connected = mqtt.connect(clientId.c_str(), user, password,
+                                        will.c_str(), 1, true, "offline");
+  }
+  mqttConnectState.store(connected ? MqttConnectState::Connected : MqttConnectState::Failed);
+  vTaskDelete(nullptr);
 }
 
 void loop() {
@@ -336,7 +363,7 @@ void loop() {
   static bool rtcSynced = false;
 
   const bool wifiNow = (WiFi.status() == WL_CONNECTED);
-  const bool mqttNow = mqtt.connected();
+  const bool mqttNow = mqttConnected();
   if (!transitionInitialized) {
     previousWifi = wifiNow;
     previousMqtt = mqttNow;
@@ -381,25 +408,38 @@ void loop() {
     }
   }
 
-  if (!mqtt.connected()) {
+  const auto connectState = mqttConnectState.load();
+  if (connectState == MqttConnectState::Running) return;
+
+  if (brokerChangePending) {
+    mqtt.disconnect();
+    strcpy(activeBrokerHost, brokerHost);
+    mqtt.setServer(activeBrokerHost, BROKER_PORT);
+    brokerChangePending = false;
+    lastMqttTry = millis() - 10001;
+  } else if (connectState != MqttConnectState::Idle) {
+    lastMqttTry = millis();
+    mqttConnectState.store(MqttConnectState::Idle);
+    if (connectState == MqttConnectState::Connected && mqttConnected()) {
+      net.setTimeout(3);
+      mqtt.setSocketTimeout(3);
+      mqtt.publish(topic("status/" + devId).c_str(), "online", true);
+      subscribe("cmd/all/msg");
+      subscribe("cmd/" + devGroup + "/msg");
+      subscribe("cmd/" + devId + "/#");
+      if (onSubscribe) onSubscribe();
+      heartbeat();
+      lastHb = millis();
+    }
+  }
+  mqttConnectState.store(MqttConnectState::Idle);
+
+  if (!mqttConnected()) {
     if (millis() - lastMqttTry > 10000) {
       lastMqttTry = millis();
-      net.setTimeout(1);
-      mqtt.setSocketTimeout(1);
-      String cid = devId + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
-      String will = topic("status/" + devId);
-      const char* u = MQTT_USER[0] ? MQTT_USER : nullptr;
-      const char* pw = MQTT_PASS[0] ? MQTT_PASS : nullptr;
-      if (mqtt.connect(cid.c_str(), u, pw, will.c_str(), 1, true, "offline")) {
-        net.setTimeout(3);
-        mqtt.setSocketTimeout(3);
-        mqtt.publish(will.c_str(), "online", true);
-        subscribe("cmd/all/msg");
-        subscribe("cmd/" + devGroup + "/msg");
-        subscribe("cmd/" + devId + "/#");
-        if (onSubscribe) onSubscribe();
-        heartbeat();
-        lastHb = millis();
+      mqttConnectState.store(MqttConnectState::Running);
+      if (xTaskCreate(connectMqtt, "cplab-mqtt", 8192, nullptr, 1, nullptr) != pdPASS) {
+        mqttConnectState.store(MqttConnectState::Idle);
       }
     }
     return;
@@ -423,7 +463,7 @@ void loop() {
 int lastLink = -1;
 inline int linkState() {
   return (WiFi.status() == WL_CONNECTED ? 1 : 0) |
-         (mqtt.connected() ? 2 : 0) |
+         (mqttConnected() ? 2 : 0) |
          (cplog::isReady() ? 4 : 0);
 }
 
