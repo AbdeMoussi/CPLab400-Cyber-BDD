@@ -72,8 +72,7 @@ Les deux dossiers contiennent leurs propres copies de `cplab_common.h`, `cplab_l
 - Pas de microSD obligatoire. Le slot microSD de la TAB5 reste disponible, mais cette version utilise la Flash interne.
 - Arduino IDE avec le package de cartes M5Stack/ESP32 compatible TAB5 (version 3.2.2 ou ultérieure recommandée).
 - Carte sélectionnée : `M5Tab5`.
-- M5Unified 0.2.23 ou ultérieur et M5GFX 0.2.30 ou ultérieur.
-- PubSubClient et ArduinoJson 7.
+- Configuration compilée pour les deux TAB5 avec Arduino CLI 1.5.1, cœur M5Stack ESP32 3.3.9, M5Unified 0.2.25, M5GFX 0.2.32, PubSubClient 2.8 et ArduinoJson 7.4.3.
 - LittleFS et mbedTLS sont fournis par le cœur ESP32 ; aucune bibliothèque LittleFS externe n'est à ajouter.
 
 ### Partition Flash
@@ -170,7 +169,7 @@ Suivre impérativement `DOCUMENTATION/PROTOCOLE_TEST.md` avant la démonstration
 
 ## 10. Limites et honnêteté de validation
 
-- Le projet n'a pas été compilé dans votre installation Arduino ni téléversé sur les deux TAB5 physiques dans cet environnement. Il faut donc effectuer la compilation et la recette matérielle avant de le considérer comme validé.
+- Les deux firmwares ont été compilés avec la configuration ci-dessus et des paramètres de démonstration. La recette matérielle correspond au firmware réellement téléversé. Consigner ce résultat dans la [fiche de résultats](DOCUMENTATION/FICHE_RESULTATS.md).
 - La capacité de stockage dépend du profil de partition réellement installé et de l'état de la Flash.
 - L'auto-synchronisation nécessite le flow récepteur et les ACL décrits plus haut.
 - Le transport réseau utilise désormais MQTTS (port 8883) avec chiffrement TLS. Pour la production, coller le certificat CA du broker dans `secrets.h`.

@@ -15,7 +15,8 @@ param(
     [int]$Port = 8883,
     [string]$MosquittoDir = "C:\Program Files\mosquitto",
     [string]$Ca = "$PSScriptRoot\..\..\broker\certs\ca.crt",
-    [string]$AutreCa = "$PSScriptRoot\..\..\broker\certs\autre_ca.crt"
+    [string]$AutreCa = "$PSScriptRoot\..\..\broker\certs\autre_ca.crt",
+    [switch]$TesterCompteTablette
 )
 
 # Le nom ou l'IP de Broker doit figurer dans le certificat du serveur.
@@ -67,6 +68,7 @@ Titre "Préparation (hors projection)"
 Write-Host "  Broker : ${broker}:$port   CA : $ca"
 $pwdSup  = Lire-MotDePasse $superviseur
 $pwdMain = Lire-MotDePasse $maintenance
+if ($TesterCompteTablette) { $pwdTab5 = Lire-MotDePasse 'tab5-maint-m1' }
 Clear-Host
 
 # ---------------------------------------------------------------- 1
@@ -103,6 +105,15 @@ Titre "3b. Le même compte maintenance peut LIRE le heartbeat  ->  autorisé"
 Write-Host "  L'ACL lui donne la lecture sur cplab/# : connecté, mais droits limités en écriture."
 Invoke-Mqtt $sub @("-h", $broker, "-p", $port, "--cafile", $ca, "-V", "mqttv5", "-u", $maintenance, "-P", $pwdMain, "-t", $topicHb, "-v", "-d", "-C", "1", "-W", "30") `
     "mosquitto_sub -h $broker -p $port --cafile ca.crt -V mqttv5 -u $maintenance -P ******** -t $topicHb -v -d"
+
+if ($TesterCompteTablette) {
+    Attendre
+    Titre "4. Compte embarqué tab5-maint-m1 -> publication hors ACL refusée"
+    Write-Host "  À montrer : CONNACK (0), puis PUBACK avec code 135 (Not authorized)."
+    Invoke-Mqtt $pub @("-h", $broker, "-p", $port, "--cafile", $ca, "-V", "mqttv5", "-u", "tab5-maint-m1", "-P", $pwdTab5, "-t", $topicTest, "-m", "test ACL", "-q", "1", "-d") `
+        "mosquitto_pub -h $broker -p $port --cafile ca.crt -V mqttv5 -u tab5-maint-m1 -P ******** -t $topicTest -q 1 -d"
+    $pwdTab5 = $null
+}
 
 $pwdSup = $null; $pwdMain = $null
 Titre "Fin de la démonstration"

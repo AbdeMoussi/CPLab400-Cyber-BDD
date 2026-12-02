@@ -280,8 +280,8 @@ Le détail du firmware est dans [`firmware/README_FR.md`](firmware/README_FR.md)
 **Préparer Arduino IDE (une seule fois)**
 
 1. *Fichier → Préférences → URL de gestionnaire de cartes supplémentaires* : `https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json`
-2. *Gestionnaire de cartes* : installez **M5Stack** (version 3.2.2 ou plus).
-3. *Gestionnaire de bibliothèques* : **M5Unified** (≥ 0.2.23), **M5GFX** (≥ 0.2.30), **PubSubClient**, **ArduinoJson** (7.x).
+2. *Gestionnaire de cartes* : installez **M5Stack ESP32 3.3.9**, la version utilisée pour la compilation de référence.
+3. *Gestionnaire de bibliothèques* : **M5Unified**, **M5GFX**, **PubSubClient**, **ArduinoJson**. Pour reproduire la compilation réussie, reprendre les [versions testées](firmware/README_FR.md#3-matériel-et-environnement).
 
 **Pour chaque tablette** (`firmware/CPLab_ProdStation` puis `firmware/CPLab_Maint`) :
 
@@ -355,7 +355,7 @@ Chaque ligne prouve une protection. Les résultats que nous avons obtenus le 02/
 | PIN, blocage, reboot distant refusé, clôture d'alerte | voir [Sécurités mises en place côté TAB5](S%C3%A9curit%C3%A9s%20mises%20en%20place%20c%C3%B4t%C3%A9%20TAB5.md) | faux PIN refusé ; 60 s de blocage après 5 essais ; `SECURITY_ALERT` / `UNAUTH_REBOOT` dans le journal |
 | Continuité hors ligne | arrêtez Mosquitto, faites passer 2 ou 3 pièces devant le capteur Hall, puis relancez Mosquitto | le compteur de la Tab5 avance pendant la coupure ; au retour, les événements arrivent sur `cplab/sync/prod-st1/event`, chacun suivi d'un `sync_ack`, et `pending_sync_bytes` revient à 0. Les lignes sont dans `C:\Festo\Data\cplab_sync\` |
 
-Le [protocole complet](firmware/DOCUMENTATION/PROTOCOLE_TEST.md) précise les manipulations, critères d’acceptation, traces attendues et solutions de dépannage pour chaque essai TAB5.
+Le [protocole complet](firmware/DOCUMENTATION/PROTOCOLE_TEST.md) donne les étapes et les traces à relever pour chaque essai TAB5. La [fiche de résultats](firmware/DOCUMENTATION/FICHE_RESULTATS.md) fournit des exemples fictifs, et la [procédure LittleFS](firmware/DOCUMENTATION/EXTRACTION_JOURNAL_TAB5.md) explique comment récupérer un journal réel.
 
 ### 11. Chaque séance / jour de la démo
 

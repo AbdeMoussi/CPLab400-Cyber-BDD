@@ -19,7 +19,13 @@ Démarrer Mosquitto, puis lancer `Lancer_Demo.bat` sur le PC serveur. Le script 
 .\docs\demo-securite-mqtt\Lancer_Demo.bat -Broker 192.168.1.10 -MosquittoDir 'C:\Program Files\mosquitto'
 ```
 
-Remplacer l’IP par celle inscrite dans le SAN du certificat. Sur un PC de supervision, installer les clients Mosquitto et fournir les deux certificats publics avec `-Ca` et `-AutreCa` si les fichiers se trouvent ailleurs. Saisir les mots de passe des comptes `admin` et `maintenance` hors projection.
+Remplacer l’IP par celle inscrite dans le SAN du certificat. Sur le PC de supervision, relever le résultat TCP avant le test TLS avec `Test-NetConnection <IP-serveur> -Port 8883` (remplacer le paramètre par l’adresse réelle). Un résultat `TcpTestSucceeded: True` établit que le port est joignable. Sur un PC de supervision, installer les clients Mosquitto et fournir les deux certificats publics avec `-Ca` et `-AutreCa` si les fichiers se trouvent ailleurs. Saisir les mots de passe des comptes `admin` et `maintenance` hors projection.
+
+Pour tester aussi les droits du compte **embarqué** Maintenance, lancer le même script avec `-TesterCompteTablette`. Le script demande en plus le mot de passe de `tab5-maint-m1`. Le topic de démo est sans effet sur la ligne.
+
+```powershell
+.\docs\demo-securite-mqtt\Lancer_Demo.bat -TesterCompteTablette
+```
 
 ## Résultats à observer
 
@@ -30,5 +36,6 @@ Remplacer l’IP par celle inscrite dans le SAN du certificat. Sur un PC de supe
 | CA du banc, sans compte | Refus MQTT, souvent `Not authorized` (135). |
 | Compte Maintenance et écriture sur `cplab/demo/acl-check` | Connexion réussie, puis refus de publication dans `PUBACK` (135). Aucune tablette n’écoute ce topic de test. |
 | Compte Maintenance et lecture du heartbeat | Connexion réussie et lecture du heartbeat si la tablette est active. |
+| Compte embarqué `tab5-maint-m1` et écriture sur `cplab/demo/acl-check` | Avec `-TesterCompteTablette`, connexion réussie puis écriture refusée (`PUBACK` 135). |
 
 En l’absence de tablette, les connexions peuvent afficher un délai de lecture après `CONNACK (0)`. Pour montrer la réception d’un heartbeat réel, laissez la TAB5 Maintenance en ligne pendant l’essai. Si la connexion TLS échoue avec la bonne CA, revoir le SAN, la CA et le port dans le [dépannage du dépôt](../../README.md#dépannage--les-tab5-ont-le-wi-fi-mais-pas-mqtt).
