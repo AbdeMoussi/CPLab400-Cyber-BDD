@@ -48,6 +48,7 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 | [`scripts/`](scripts) | `generate-certs.sh` (CA + certificat serveur), `create-mqtt-users.ps1` (comptes Mosquitto), **`Lancer_CPLab.bat` / `Arreter_CPLab.bat`** (démarre ou arrête Mosquitto, Node-RED et le site HTTPS en un double-clic). |
 | [`docs/wireshark-origine/`](docs/wireshark-origine) | Captures du projet d'origine (invethic) : MQTT en clair, CONNECT et PUBLISH lisibles. |
 | [`docs/wireshark-securise/`](docs/wireshark-securise) | Nos captures du 02/12/2026 : avant/après 1883 → 8883, trafic réel des 2 Tab5 en MQTTS, API en HTTPS (`.pcapng` + images). |
+| [`docs/demo-securite-mqtt/`](docs/demo-securite-mqtt) | Démo en 3 essais pour l'oral : TLS accepté (et refusé avec une autre CA), connexion anonyme refusée, publication bloquée par l'ACL. |
 
 ## Ce que nous avons ajouté
 
