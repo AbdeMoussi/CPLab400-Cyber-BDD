@@ -45,7 +45,7 @@ Projet **SNPI5 + AR4** basé sur [invethic/WirelessIoT-LAB2](https://github.com/
 | [`database/`](database) | `schema.sql` (table `mesures`) et `requetes_utiles.sql`. |
 | [`web/supervision-https/`](web/supervision-https) | Supervision servie en HTTPS (`serve-https.js`, port 8443), connexion forcée en `wss://` sur 9443. |
 | [`web/supervision-historique/`](web/supervision-historique) | Supervision avec l'onglet **Historique SQL** (réservé au rôle admin) : graphiques, tableau, export CSV. |
-| [`scripts/`](scripts) | `generate-certs.sh` (CA + certificat serveur), `create-mqtt-users.ps1` (comptes Mosquitto). |
+| [`scripts/`](scripts) | `generate-certs.sh` (CA + certificat serveur), `create-mqtt-users.ps1` (comptes Mosquitto), **`Lancer_CPLab.bat` / `Arreter_CPLab.bat`** (démarre ou arrête Mosquitto, Node-RED et le site HTTPS en un double-clic). |
 | [`docs/wireshark-origine/`](docs/wireshark-origine) | Captures du projet d'origine (invethic) : MQTT en clair, CONNECT et PUBLISH lisibles. |
 | [`docs/wireshark-securise/`](docs/wireshark-securise) | Nos captures après sécurisation (wss/TLS, connexion refusée, ACL, API HTTPS), à comparer avec les captures d'origine. |
 
@@ -165,6 +165,10 @@ Le détail complet se trouve dans [`firmware/README_FR.md`](firmware/README_FR.m
 6. Pour vérifier un journal récupéré sur une tablette : `python firmware/tools/verify_logger.py <fichier.csv>`.
 
 Sans la ligne physique : onglet **CPLab Simulator** de Node-RED → « Start simulation ».
+
+### Lancement rapide (serveur Windows)
+
+Après l'installation, `scripts\Lancer_CPLab.bat` démarre les 3 services, chacun dans sa fenêtre : Mosquitto (avec `broker\mosquitto.conf`), Node-RED et le site HTTPS. Il ouvre ensuite le dashboard et la supervision dans le navigateur. Si Mosquitto n'est pas dans `C:\Program Files\mosquitto`, modifiez la variable `MOSQ` en haut du fichier. Le service Windows « mosquitto » doit être arrêté. `scripts\Arreter_CPLab.bat` arrête tout.
 
 ## Topics MQTT
 
